@@ -146,6 +146,7 @@ dist/              构建产物
 ```bash
 ./scripts/build-module.sh          # 本地打包（产物在 dist/）
 ./scripts/test-customize.sh        # 用环境变量模拟各机型，验证安装检测分支
+./scripts/check-payload.sh         # 检查必需文件是否齐全、是否被 .gitignore 误伤（可传 zip）
 ```
 
 WebUI 是纯静态文件，改完直接重新部署即可（不需要编译）。
@@ -180,6 +181,13 @@ git tag v1.7.3 && git push origin v1.7.3
 上架后 KernelSU Manager 的更新地址为
 `https://modules.kernelsu.org/api/v1/modules/vivo-xfold-frame-interpolation/update.json`，
 届时会写入 `module.prop` 的 `updateJson`。
+
+## 故障排查
+
+**模块装好后 WebUI 报「缺少 …/vivo_config.ini」**：说明安装包里没有能力声明文件（v1.7.2 曾因 `.gitignore` 误伤 `module/system/vendor/` 而丢过该文件），升级到 **v1.7.3 或更新版本**即可。
+该文件现在同时存在于模块根目录与 `system/vendor/etc/`，`service.sh` 会按「模块根 → vendor/ → system/vendor/」顺序查找，兼容 KernelSU 安装时重排 `system/vendor` 的行为。
+
+开机日志：`/data/local/tmp/vivo-xfold-fi.log`，第一条会打印实际使用的 ini 路径。
 
 ## 安装时检测
 
