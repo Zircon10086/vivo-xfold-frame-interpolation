@@ -12,6 +12,7 @@
 | vivo X Fold+ | V2229A（PD2229） | 无 | ⛔ 拒绝 | 无独立 V 芯片 |
 | vivo X Fold | V2178A（PD2178） | 无 | ⛔ 拒绝 | 无独立 V 芯片 |
 | vivo X100 / X90 等直板机 | — | 有 | ⛔ 不需要 | 出厂即开放游戏插帧 |
+| 其他 vivo 机型（装有游戏魔盒） | — | 未知 | 🧪 实验性 | 动态生成声明；能否生效取决于该机型是否有 MEMC 硬件 |
 
 检测由 `module/customize.sh` 在安装时执行：优先读 `ro.product.vendor.model`（V 编号，官方规格页口径），再用 `ro.product.vendor.device`（PD 代号）兜底：
 命中白名单的 X Fold2 直接通过；X Fold3 Pro / X Fold6 警告后继续；其余机型 `abort`。

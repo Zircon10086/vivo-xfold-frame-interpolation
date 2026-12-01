@@ -22,6 +22,27 @@ X Fold 系列的出厂配置把这段裁掉（或置 false），所以即使硬�
 > 坑：在 `post-fs-data.sh` 阶段做这个挂载会让 init 在 zygote 启动前 SIGABRT，表现为卡 logo。
 > 必须在 `sys.boot_completed=1` 之后再挂，代价是开机多一次 zygote 重启。
 
+## 1.5 声明文件的生成方式（v1.8.0 起）
+
+模块不附带任何机型的 `vivo_config.ini`（否则会把该机型的全部配置强加给别的设备）。改为：
+
+1. **安装时**：`customize.sh` 读取 `/vendor/etc/vivo_config.ini`，复制到 `$MODPATH/vivo_config.ini`；
+   若其中没有 `[vivo.hardware.game.memc]` 段，就在末尾追加：
+
+   ```ini
+   [vivo.hardware.game.memc]
+   version=nova
+   sdk_version=nova
+   ```
+
+2. **每次开机**：`service.sh` 再读一次系统当前的 `/vendor/etc/vivo_config.ini`，生成
+   `/data/local/tmp/vivo_config.memc.ini`（同样追加该段），然后 bind mount 覆盖 `/vendor/etc/vivo_config.ini`
+   —— 这样 OTA 改过原文件也能自动跟随，不会用到过期的副本。
+
+3. **回退**：读不到系统 ini 时，才用安装时生成的 `$MODDIR/vivo_config.ini`；再失败则记录日志并跳过挂载。
+
+其它机型的配置项因此全部保持原样；能否插帧仍取决于该机型是否有 MEMC 硬件与游戏魔盒链路。
+
 ## 2. 白名单：`game_dimen` 表
 
 游戏魔盒判断「某个应用能不能插帧」并不看属性，而是查自己的数据库：

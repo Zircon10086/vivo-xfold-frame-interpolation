@@ -32,7 +32,14 @@ vivo 的 X Fold 折叠屏机型在系统里保留了显示芯片的插帧（MEMC
 | **vivo X Fold2** | **V2266A** | **V2**（自研芯片） | ✅ 实测通过（设备代号 PD2266）|
 | vivo X Fold+ | V2229A | 无独立 V 芯片 | ⛔ 拒绝安装 |
 | vivo X Fold | V2178A | 无独立 V 芯片 | ⛔ 拒绝安装 |
+| 其他 vivo 机型（装有游戏魔盒） | — | 未知 | 🧪 实验性：安装时按设备自身配置生成声明，能否生效需自行验证 |
 | vivo X100 等直板机 | — | 有 V 芯片，但系统未限制 | ⛔ 不需要：出厂即开放游戏插帧 |
+
+**声明文件是怎么来的？**
+从 v1.8.0 起**不再随包附带任何机型的 `vivo_config.ini`**。安装时 `customize.sh` 读取设备自己的
+`/vendor/etc/vivo_config.ini`，复制进模块目录并追加 `[vivo.hardware.game.memc]` 段；开机时 `service.sh`
+再基于系统**当前**的 ini 现场生成一份（OTA 更新过原始配置也能自动跟随），然后 bind mount 到
+`/vendor/etc/vivo_config.ini`。这样设备原有的其它配置项全部保留，不会因为套用别的机型配置而出问题。
 
 **为什么要拦掉没有 V 芯片的机型？**
 X Fold5 / X Fold3 / X Fold+ / X Fold 这一代没有独立影像芯片，插帧能力由主 SoC 或软件路径承担，

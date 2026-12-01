@@ -221,11 +221,24 @@ cmd_status() {
 }
 
 cmd_reapply() {
-    SRC="$(find_ini)"
-    [ -n "$SRC" ] && [ -f "$SRC" ] || die "缺少 vivo_config.ini（已尝试 $MODDIR/vivo_config.ini、$MODDIR/vendor/etc/、$MODDIR/system/vendor/etc/）"
-    if ! grep -q 'vivo.hardware.game.memc' /vendor/etc/vivo_config.ini 2>/dev/null; then
+    TMP_INI=/data/local/tmp/vivo_config.memc.ini
+    DST_INI=/vendor/etc/vivo_config.ini
+    SRC=""
+    if grep -q '^\[vivo\.hardware\.game\.memc\]' "$DST_INI" 2>/dev/null; then
+        echo "already declared"
+    else
+        if cat "$DST_INI" > "$TMP_INI" 2>/dev/null; then
+            printf '\n[vivo.hardware.game.memc]\nversion=nova\nsdk_version=nova\n' >> "$TMP_INI"
+            SRC="$TMP_INI"
+            echo "generated from $DST_INI"
+        else
+            SRC="$(find_ini)"
+            [ -n "$SRC" ] || die "既无法读取 $DST_INI，也没有安装时生成的文件"
+            echo "fallback payload: $SRC"
+        fi
         chcon u:object_r:vendor_configs_file:s0 "$SRC" 2>/dev/null
-        mount --bind "$SRC" /vendor/etc/vivo_config.ini
+        mount --bind "$SRC" "$DST_INI" || die "bind mount 失败"
+        echo "mounted $SRC -> $DST_INI"
     fi
     setprop ctl.restart vivo-configstore-hal-1-0
     echo "hal restarted"

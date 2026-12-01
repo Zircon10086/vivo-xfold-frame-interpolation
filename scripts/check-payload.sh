@@ -15,9 +15,7 @@ service.sh
 bin/vivo-memc.sh
 webroot/index.html
 webroot/app.js
-webroot/style.css
-vivo_config.ini
-system/vendor/etc/vivo_config.ini"
+webroot/style.css"
 
 fail=0
 
@@ -27,6 +25,12 @@ for f in $REQUIRED; do
     fail=1
   fi
 done
+
+# 动态声明逻辑必须还在 customize.sh 里
+if ! grep -q 'vivo\.hardware\.game\.memc' "$MOD/customize.sh" 2>/dev/null; then
+  echo "customize.sh 缺少动态生成声明文件的逻辑" >&2
+  fail=1
+fi
 
 # .gitignore 误伤是真实踩过的坑（v1.7.2 就是这么丢了 vivo_config.ini）
 if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
@@ -54,7 +58,7 @@ if [ "$#" -ge 1 ]; then
 import sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
 names = set(z.namelist())
-need = ["module.prop", "vivo_config.ini", "system/vendor/etc/vivo_config.ini",
+need = ["module.prop",
         "webroot/index.html", "webroot/app.js", "webroot/style.css",
         "bin/vivo-memc.sh", "customize.sh", "service.sh"]
 print("\n".join(n for n in need if n not in names))

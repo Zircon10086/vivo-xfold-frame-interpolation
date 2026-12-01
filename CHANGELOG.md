@@ -1,5 +1,13 @@
 # 更新日志
 
+## v1.8.0
+
+- **声明文件改为按设备动态生成**：安装时读取设备自身的 `/vendor/etc/vivo_config.ini`，复制进模块目录并追加 `[vivo.hardware.game.memc]` 段；开机时 `service.sh` 再基于系统**当前** ini 现场生成（OTA 后自动跟随），不再随包附带某机型的完整配置
+- 移除包内的静态 `system/vendor/etc/vivo_config.ini`（避免把 X Fold2 的配置 magic-mount 到其它机型）
+- 机型策略放宽：其他 vivo 设备（装有游戏魔盒）可实验性安装；无 V 芯片的 X Fold 仍拒绝（硬件没有 MEMC 通路）
+- `customize.sh` 安装日志会打印生成结果；`vivo-memc.sh reapply-cap` 同样按动态方式生成
+- 测试扩到 14 项（含配置生成/去重）
+
 ## v1.7.3
 
 - **修复 v1.7.2 发布包缺少 `vivo_config.ini`**：`.gitignore` 里的 `vendor/` 规则误伤了 `module/system/vendor/`，导致该文件从未入库、发布 ZIP 里没有它，安装后报「缺少 …/system/vendor/etc/vivo_config.ini」

@@ -4,6 +4,7 @@ vivo 的 X Fold 折叠屏保留了显示芯片的 MEMC 插帧能力，但游戏�
 本模块在开机后声明 `[vivo.hardware.game.memc]` 能力，并配合游戏魔盒的 `game_dimen` 配置表，
 让任意已安装应用都能在游戏侧栏里获得 **关闭 / 提升帧率(60→120) / 优化功耗(30→60)** 三档。
 
+> 安装时按**设备自身的** `vivo_config.ini` 动态生成声明文件，不套用其它机型的配置。
 > **仅面向带独立 V 系列影像芯片的 vivo X Fold 系列**。安装时自动检测机型：
 > X Fold2（V2266A）实测通过；X Fold3 Pro（V2337A）、X Fold6（V2545A）理论支持但未验证；
 > 其余机型（含无 V 芯片的 X Fold5 / X Fold3 / X Fold+ / X Fold）与非 X Fold 机型会被拒绝安装。

@@ -18,6 +18,8 @@
 3. 安装完成后**重启**。
 4. 开机 30 秒左右会再重启一次 zygote（屏幕可能闪黑/重绘一次），这是模块在重启配置 HAL 与 zygote，属预期行为。
 5. 回到模块列表，本模块卡片左下角会出现入口按钮，点它打开 WebUI。
+6. 安装过程中会打印「已按设备自身配置生成声明文件」，说明已从 `/vendor/etc/vivo_config.ini` 复制并追加了插帧声明段；
+   开机时 `service.sh` 会再按系统当前配置重新生成并挂载。
 
 > 如果卡片上没有入口按钮：检查模块目录的 SELinux 上下文，手工放模块时需要
 > `chcon -R u:object_r:system_file:s0 /data/adb/modules/vivo-xfold-frame-interpolation`
