@@ -7,15 +7,18 @@ Thumbs.db
 .idea/
 .vscode/
 
-# 逆向/厂商产物（绝不入库）
-vendor/
-apks/
-decompiled/
-smali/
-fw/
-tools/
+# 逆向/厂商产物（只匹配仓库根目录，绝不入库；不要用裸 vendor/，会误伤 module/system/vendor/）
+/vendor/
+/apks/
+/decompiled/
+/smali/
+/fw/
+/tools/
 reports/*.tsv
 reports/*.log
+
+# 构建产物
+dist/*.zip
 
 # 本地临时
 *.bak

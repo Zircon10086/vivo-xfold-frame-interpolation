@@ -1,5 +1,13 @@
 # 更新日志
 
+## v1.7.3
+
+- **修复 v1.7.2 发布包缺少 `vivo_config.ini`**：`.gitignore` 里的 `vendor/` 规则误伤了 `module/system/vendor/`，导致该文件从未入库、发布 ZIP 里没有它，安装后报「缺少 …/system/vendor/etc/vivo_config.ini」
+- `.gitignore` 的厂商产物规则改为仓库根锚定（`/vendor/` 等）
+- `vivo_config.ini` 增加模块根目录副本，`service.sh` / `vivo-memc.sh` 按「模块根 → vendor/ → system/vendor/」顺序查找，兼容 KernelSU 安装时把 `system/vendor` 重排成 `vendor/` 的行为
+- `customize.sh` 安装时检查载荷并提示
+- CI 增加 `scripts/check-payload.sh`（含 gitignore 命中检查），载荷缺失时拒绝发布
+
 ## v1.7.2
 
 - 适配 KernelSU Modules 收录要求：新增 `module.yaml`、商店图标 `assets/icon.png`、商店描述 `docs/store/description.md`

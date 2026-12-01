@@ -13,12 +13,25 @@
 # 日志：/data/local/tmp/vivo-xfold-fi.log
 MODDIR=${0%/*}
 LOG=/data/local/tmp/vivo-xfold-fi.log
-SRC_INI="$MODDIR/system/vendor/etc/vivo_config.ini"
 DST_INI=/vendor/etc/vivo_config.ini
+
+# 载荷可能在三个位置，取决于 KernelSU 安装时是否把 system/vendor 重排成 vendor/：
+#   1) 模块根（本仓库自 v1.7.3 起的规范位置，不会被重排）
+#   2) vendor/etc/...（被 KernelSU「Handle partition /vendor」搬过去之后）
+#   3) system/vendor/etc/...（旧版本布局）
+find_ini() {
+    for p in "$MODDIR/vivo_config.ini" \
+             "$MODDIR/vendor/etc/vivo_config.ini" \
+             "$MODDIR/system/vendor/etc/vivo_config.ini"; do
+        [ -f "$p" ] && { echo "$p"; return 0; }
+    done
+    return 1
+}
+SRC_INI="$(find_ini)"
 
 log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"; }
 
-log "== service.sh start"
+log "== service.sh start (ini=$SRC_INI)"
 
 # 等开机完成，最多等 5 分钟
 i=0
@@ -29,8 +42,8 @@ while [ "$(getprop sys.boot_completed)" != "1" ]; do
 done
 sleep 15
 
-if [ ! -f "$SRC_INI" ]; then
-    log "payload missing: $SRC_INI"
+if [ -z "$SRC_INI" ] || [ ! -f "$SRC_INI" ]; then
+    log "payload missing: 未找到 vivo_config.ini（已尝试 \$MODDIR/vivo_config.ini、\$MODDIR/vendor/etc/、\$MODDIR/system/vendor/etc/）"
     exit 0
 fi
 

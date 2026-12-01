@@ -19,6 +19,16 @@
 set -u
 
 MODDIR=${0%/*}
+
+# vivo_config.ini 可能位于模块根 / vendor / system/vendor（KernelSU 可能重排 system/vendor）
+find_ini() {
+    for _p in "$MODDIR/vivo_config.ini" \
+              "$MODDIR/vendor/etc/vivo_config.ini" \
+              "$MODDIR/system/vendor/etc/vivo_config.ini"; do
+        [ -f "$_p" ] && { echo "$_p"; return 0; }
+    done
+    return 1
+}
 MODDIR=${MODDIR%/bin}
 DB=/data/data/com.vivo.gamecube/databases/support_dimension_list.db
 LOG=/data/local/tmp/vivo-xfold-fi.log
@@ -211,8 +221,8 @@ cmd_status() {
 }
 
 cmd_reapply() {
-    SRC="$MODDIR/system/vendor/etc/vivo_config.ini"
-    [ -f "$SRC" ] || die "缺少 $SRC"
+    SRC="$(find_ini)"
+    [ -n "$SRC" ] && [ -f "$SRC" ] || die "缺少 vivo_config.ini（已尝试 $MODDIR/vivo_config.ini、$MODDIR/vendor/etc/、$MODDIR/system/vendor/etc/）"
     if ! grep -q 'vivo.hardware.game.memc' /vendor/etc/vivo_config.ini 2>/dev/null; then
         chcon u:object_r:vendor_configs_file:s0 "$SRC" 2>/dev/null
         mount --bind "$SRC" /vendor/etc/vivo_config.ini

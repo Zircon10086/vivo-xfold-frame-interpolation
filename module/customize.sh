@@ -102,6 +102,14 @@ case "$TIER" in
     ;;
 esac
 
+# payload check：安装包里必须带 vivo_config.ini（曾因 .gitignore 误伤导致发布包缺文件）
+if [ -f "$MODPATH/vivo_config.ini" ] || [ -f "$MODPATH/system/vendor/etc/vivo_config.ini" ]; then
+    ui_print "√ 能力声明文件 vivo_config.ini 已随包安装"
+else
+    ui_print "! 警告：安装包内缺少 vivo_config.ini，开机后将无法声明插帧能力"
+    ui_print "! 请重新下载 release 包；若持续出现请反馈到项目 issue"
+fi
+
 ui_print "$say_line"
 ui_print " 检测通过，继续安装"
 ui_print "$say_line"
