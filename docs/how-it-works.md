@@ -39,7 +39,10 @@ X Fold 系列的出厂配置把这段裁掉（或置 false），所以即使硬�
    `/data/local/tmp/vivo_config.memc.ini`（同样追加该段），然后 bind mount 覆盖 `/vendor/etc/vivo_config.ini`
    —— 这样 OTA 改过原文件也能自动跟随，不会用到过期的副本。
 
-3. **回退**：读不到系统 ini 时，才用安装时生成的 `$MODDIR/vivo_config.ini`；再失败则记录日志并跳过挂载。
+3. **热安装**：安装完成时 KernelSU 会执行 `hotinstall.sh`（`MODULE_HOT_RUN_SCRIPT`），
+   它调用 `bin/apply.sh` 立即完成 1、2 两步并延迟重启 zygote；`service.sh` 只在开机/late-load 时执行。
+
+4. **回退**：读不到系统 ini 时，才用安装时生成的 `$MODDIR/vivo_config.ini`；再失败则记录日志并跳过挂载。
 
 其它机型的配置项因此全部保持原样；能否插帧仍取决于该机型是否有 MEMC 硬件与游戏魔盒链路。
 

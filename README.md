@@ -196,6 +196,22 @@ git tag v1.7.3 && git push origin v1.7.3
 
 开机日志：`/data/local/tmp/vivo-xfold-fi.log`，第一条会打印实际使用的 ini 路径。
 
+## 热安装与 late-load（v1.8.1）
+
+KernelSU 支持 **hot install**：模块安装完成后不必重启整机即可生效。本模块的 `customize.sh` 会声明：
+
+```sh
+export MODULE_HOT_INSTALL_REQUEST=true
+export MODULE_HOT_RUN_SCRIPT=hotinstall.sh
+```
+
+- 安装完成后 KernelSU 直接替换模块目录，并执行 `hotinstall.sh`
+- `hotinstall.sh` 调用 `bin/apply.sh`：生成声明 → bind mount → 重启 config HAL → **约 8 秒后重启 zygote**
+- zygote 重启是软重启（约 20–40 秒，所有 App 会关闭），这是让 system_server 重新读取 `LcmFeature` 静态缓存的必要步骤
+- 如果管理器不支持热安装（没有 `KSU_HAS_HOT_INSTALL`），安装后仍按老流程提示重启
+
+**late-load 场景**：`ksud late-load` 会在第 7 步执行 `service.sh`（前提是模块在 late-load 之前已安装并启用）。本模块的 `service.sh` 会检测 `KSU_LATE_LOAD=1` 并只等待 3 秒；若模块是在 late-load 之后才装，则依赖上面的 `hotinstall.sh`。
+
 ## 安装时检测
 
 `module/customize.sh` 在 KernelSU 安装阶段执行（`ksud module install` 或管理器里选 zip 都会跑），

@@ -65,4 +65,23 @@ MODPATH="$tmp/mod2" VIVO_MODEL=V2266A VIVO_DEVICE=PD2266 VIVO_CONFIG_SRC="$tmp/d
 n="$(grep -c '^\[vivo.hardware.game.memc\]' "$tmp/mod2/vivo_config.ini" 2>/dev/null)"
 [ "$n" = "1" ] && echo "PASS  已有 section 不重复追加" || echo "FAIL  已有 section（count=$n）"
 
+# ---- gen-ini 单测（热安装/开机共用）----
+GEN="$ROOT/module/bin/gen-ini.sh"
+printf '[other]\nk=v\n' > "$tmp/gen-src.ini"
+sh "$GEN" "$tmp/gen-src.ini" "$tmp/gen-out.ini"
+if [ $? -eq 0 ] && grep -q '^\[other\]' "$tmp/gen-out.ini" && [ "$(grep -c '^\[vivo\.hardware\.game\.memc\]' "$tmp/gen-out.ini")" = "1" ]; then
+  echo "PASS  gen-ini：保留原内容 + 追加一次 section"
+else
+  echo "FAIL  gen-ini 追加"
+fi
+
+printf '[vivo.hardware.game.memc]\nversion=nova\n' > "$tmp/gen-src2.ini"
+sh "$GEN" "$tmp/gen-src2.ini" "$tmp/gen-out2.ini"
+[ "$(grep -c '^\[vivo\.hardware\.game\.memc\]' "$tmp/gen-out2.ini")" = "1" ] \
+  && echo "PASS  gen-ini：已有 section 不重复追加" \
+  || echo "FAIL  gen-ini 已有 section 重复"
+
+sh "$GEN" "$tmp/does-not-exist.ini" "$tmp/gen-out3.ini" 2>/dev/null
+[ $? -ne 0 ] && echo "PASS  gen-ini：源文件不可读时失败" || echo "FAIL  gen-ini 应失败"
+
 rm -rf "$tmp"

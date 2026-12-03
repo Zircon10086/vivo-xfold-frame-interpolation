@@ -33,6 +33,19 @@
 
 正常应包含：等待 `sys.boot_completed` → `chcon` → `bind mount vivo_config.ini` → `restart vivo-configstore-hal-1-0` → `restart zygote`。
 
+## 热安装（无需整机重启）
+
+如果管理器支持热安装（KernelSU 提供 `KSU_HAS_HOT_INSTALL=true`），安装 ZIP 后：
+
+1. 安装器替换模块目录并执行 `hotinstall.sh`
+2. 脚本生成声明、bind mount、重启 config HAL，然后**约 8 秒后重启 zygote**
+3. 屏幕短暂黑屏、所有 App 关闭，属于软重启，不是整机重启；之后能力即生效
+
+日志仍然写在 `/data/local/tmp/vivo-xfold-fi.log`，可以看到 `== hotinstall start` / `bind rc=0` / `zygote scheduled in 8s`。
+
+> 热安装不会执行 `service.sh`（这是 KernelSU 的规定），所以初始化逻辑必须由 `hotinstall.sh` 立即跑一次；本模块已内置。
+> 如果管理器不支持热安装，或者脚本路径非法，KernelSU 会回退为「重启后生效」。
+
 ## 卸载
 
 - KernelSU 中停用或删除模块 → 重启。

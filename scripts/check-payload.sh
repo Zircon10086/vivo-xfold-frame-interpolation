@@ -12,7 +12,10 @@ REQUIRED="module.prop
 customize.sh
 post-fs-data.sh
 service.sh
+hotinstall.sh
 bin/vivo-memc.sh
+bin/gen-ini.sh
+bin/apply.sh
 webroot/index.html
 webroot/app.js
 webroot/style.css"
@@ -29,6 +32,12 @@ done
 # 动态声明逻辑必须还在 customize.sh 里
 if ! grep -q 'vivo\.hardware\.game\.memc' "$MOD/customize.sh" 2>/dev/null; then
   echo "customize.sh 缺少动态生成声明文件的逻辑" >&2
+  fail=1
+fi
+
+# 热安装入口必须已声明
+if ! grep -q 'MODULE_HOT_RUN_SCRIPT=hotinstall.sh' "$MOD/customize.sh" 2>/dev/null; then
+  echo "customize.sh 未声明 MODULE_HOT_RUN_SCRIPT=hotinstall.sh" >&2
   fail=1
 fi
 

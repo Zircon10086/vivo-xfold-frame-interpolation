@@ -1,5 +1,12 @@
 # 更新日志
 
+## v1.8.1
+
+- **支持 KernelSU 热安装（hot install）与 late-load**：`customize.sh` 在管理器支持时声明 `MODULE_HOT_INSTALL_REQUEST` 并指定 `MODULE_HOT_RUN_SCRIPT=hotinstall.sh`，安装完成后立即执行一次应用逻辑，无需整机重启
+- 新增 `bin/gen-ini.sh`、`bin/apply.sh`：生成声明文件 → bind mount → 重启 config HAL →（延迟）重启 zygote 的流程集中到一处，`service.sh` 与 `hotinstall.sh` 共用
+- `service.sh` 精简为「等待 boot_completed → 调用 apply.sh」；late-load 模式下只等 3 秒
+- 热安装会在安装完成约 8 秒后软重启 zygote（让 system_server 重新读取 LcmFeature 静态缓存），属于预期行为
+
 ## v1.8.0
 
 - **声明文件改为按设备动态生成**：安装时读取设备自身的 `/vendor/etc/vivo_config.ini`，复制进模块目录并追加 `[vivo.hardware.game.memc]` 段；开机时 `service.sh` 再基于系统**当前** ini 现场生成（OTA 后自动跟随），不再随包附带某机型的完整配置

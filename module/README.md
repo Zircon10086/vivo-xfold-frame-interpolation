@@ -4,7 +4,10 @@
 
 ```
 module.prop         模块元信息（id = vivo-xfold-frame-interpolation）
-customize.sh        安装时机型检测（见 docs/compatibility.md）
+customize.sh        安装时机型检测 + 请求热安装（MODULE_HOT_INSTALL_REQUEST）
+hotinstall.sh       热安装时立即执行的应用入口（KernelSU 不会执行 service.sh）
+bin/apply.sh        生成声明 -> bind mount -> 重启 HAL/zygote（service 与 hotinstall 共用）
+bin/gen-ini.sh      基于设备自身 ini 生成带声明段的副本
 post-fs-data.sh     刻意留空：此阶段挂 /vendor 会导致 init SIGABRT
 service.sh          开机后等 sys.boot_completed → 挂 vivo_config.ini → 重启 HAL/zygote
 bin/vivo-memc.sh    后端脚本（状态/导入/移除/清理/恢复/重启）

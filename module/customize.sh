@@ -165,6 +165,16 @@ else
     ui_print "! 警告：未能生成能力声明文件，开机后将无法声明插帧能力"
 fi
 
+# 请求 KernelSU 热安装：安装完成后立即执行 hotinstall.sh，无需整机重启
+# （热安装不会执行 service.sh，所以必须由 MODULE_HOT_RUN_SCRIPT 主动跑一次）
+if [ "${KSU_HAS_HOT_INSTALL:-false}" = "true" ]; then
+    export MODULE_HOT_INSTALL_REQUEST=true
+    export MODULE_HOT_RUN_SCRIPT=hotinstall.sh
+    ui_print "√ 已请求热安装：安装完成后立即生效（随后会软重启一次 zygote，约 20-40 秒）"
+else
+    ui_print "· 当前管理器不支持热安装，安装后需要重启手机才能生效"
+fi
+
 ui_print "$say_line"
 ui_print " 检测通过，继续安装"
 ui_print "$say_line"
