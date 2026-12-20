@@ -10,10 +10,17 @@ out=${2:-}
 
 tmp="$out.part"
 cat "$src" > "$tmp" || { rm -f "$tmp"; exit 1; }
+# 临时文件可能继承安装器/调用方的 umask（实测 hotinstall 下为 077 → 0600）；
+# 挂载后 configstore HAL 以 system(uid 1000) 读取，必须保证全局可读。
+chmod 644 "$tmp" || { rm -f "$tmp"; exit 1; }
 
 if ! grep -q '^\[vivo\.hardware\.game\.memc\]' "$tmp"; then
     printf '\n[vivo.hardware.game.memc]\nversion=nova\nsdk_version=nova\n' >> "$tmp"
 fi
 
-mv -f "$tmp" "$out" || { rm -f "$tmp"; exit 1; }
+# 原地覆盖输出文件，不要 mv/rename：$out 可能正处于 bind mount 源上，
+# 改名会把旧 inode 变成 //deleted，之后再次 mount --bind 会报 ENOENT。
+cat "$tmp" > "$out" || { rm -f "$tmp"; exit 1; }
+chmod 644 "$out" || { rm -f "$tmp"; exit 1; }
+rm -f "$tmp"
 exit 0

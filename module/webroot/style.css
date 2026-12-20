@@ -52,6 +52,12 @@ main { padding: 14px 14px 90px; display: flex; flex-direction: column; gap: 14px
 .card-title { font-size: 17px; font-weight: 700; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
 .count { font-size: 13px; font-weight: 700; color: #0b1a10; background: var(--accent); border-radius: 999px; padding: 1px 9px; }
 
+.delay-box { margin-top: 12px; padding: 10px 12px; background: var(--card2); border-radius: 12px; }
+.delay-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--muted); }
+.delay-head b { color: var(--text); font-family: ui-monospace, "Roboto Mono", monospace; font-size: 14px; }
+.delay-box input[type="range"] { width: 100%; height: 24px; margin: 8px 0 0; accent-color: var(--accent); }
+.delay-box .hint { margin-top: 6px; }
+
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 .kv { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 8px 10px; background: var(--card2); border-radius: 10px; font-size: 14px; }
 .kv span { color: var(--muted); }
@@ -187,3 +193,50 @@ body.sheet-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .mask, .dialog, .game.card-in, .cand { transition: none; animation: none; }
 }
+
+/* 保留经典配色。仅本页的管理名单使用双列；导入候选仍为单列。 */
+[hidden] { display: none !important; }
+body.locked { overflow: hidden; }
+.sheet:not([hidden]) { opacity: 1; transform: none; }
+.mask:not([hidden]) { opacity: 1; animation: classic-dim .2s ease-out both; }
+.mask:not([hidden]) .dialog { opacity: 1; transform: none; animation: classic-float .22s ease-out both; }
+@keyframes classic-dim { from { opacity: 0; } to { opacity: 1; } }
+@keyframes classic-float { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
+.toast { width: max-content; overflow-wrap: anywhere; transition: none; }
+.toast.show { animation: classic-toast-in .22s ease-out both; }
+.toast.out { animation: classic-toast-out .24s ease-in both; }
+@keyframes classic-toast-in { from { opacity: 0; transform: translate(-50%,18px); } to { opacity: 1; transform: translate(-50%,0); } }
+@keyframes classic-toast-out { from { opacity: 1; transform: translate(-50%,0); } to { opacity: 0; transform: translate(-50%,16px); } }
+.sheet:not([hidden]) { animation: classicSheet .22s ease; }
+@keyframes classicSheet { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .sheet:not([hidden]), .mask:not([hidden]), .mask:not([hidden]) .dialog, .toast.show, .toast.out { animation: none; }
+}
+.import-card { font: inherit; text-align: left; color: var(--text); width: 100%; }
+.import-card:disabled { opacity: .55; }
+.import-sub, .import-title { display: block; }
+.dialog { max-height: 88vh; display: flex; flex-direction: column; }
+.dialog-body { white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; user-select: text; }
+.game-pkg { overflow-wrap: anywhere; }
+.game-head { align-items: center; }
+.game-head .btn, .cand .btn { flex: none; }
+#gameList.list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+#gameList > .empty { grid-column: 1 / -1; }
+#gameList .game { min-width: 0; padding: 8px 10px; border-radius: 12px; gap: 4px; }
+#gameList .game-name { font-size: 15px; }
+#gameList .game-pkg { font-size: 12px; line-height: 1.35; }
+#gameList .btn { padding: 6px 9px; font-size: 13px; }
+@media (max-width: 560px) {
+  #gameList .game { display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: auto 1fr; align-items: start; }
+  #gameList .game-info { display: contents; }
+  #gameList .game-name { align-self: center; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+  #gameList .game-pkg { grid-column: 1 / -1; margin: 0; }
+  #gameList .btn { grid-area: 1 / 2; align-self: center; padding: 6px; }
+}
+.grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.kv { min-width: 0; }
+.kv b { overflow-wrap: anywhere; white-space: normal; }
+.kv span { flex: none; }
+.sheet-list { min-height: 0; padding-bottom: max(24px,env(safe-area-inset-bottom)); }
+.sheet-list > * { flex-shrink: 0; }
+.job::before { content: ''; width: 14px; height: 14px; border: 2px solid #3a4656; border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }

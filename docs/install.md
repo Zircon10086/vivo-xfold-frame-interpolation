@@ -1,57 +1,26 @@
-# 安装
+# 安装、升级与卸载
 
-## 前置条件
+适用机型见[兼容表](compatibility.md)。需要可正常使用的 KernelSU、支持 WebUI 的管理器、游戏魔盒和 GameWatch。名单管理依赖 SQLite CLI，GameWatch 适配需要 KernelSU BusyBox。Magisk 未验证。
 
-| 项 | 要求 |
-|---|---|
-| Root 方案 | KernelSU（本项目在 ReSukiSU 4.2.0-rc3 / KernelSU API 102 上验证）|
-| 系统 | OriginOS 6 / Android 16（X Fold2 验证版本 `PD2266_A_16.3.18.1.W10.V000L1`）|
-| 机型 | vivo X Fold 系列（详见 [compatibility.md](compatibility.md)）|
-| 其他 | 已安装并启用「游戏魔盒 / 游戏助手」（`com.vivo.gamecube`）|
+## 安装前
 
-## 安装步骤
+- 保存正在编辑的内容，退出游戏和相机。**若缺少游戏插帧能力声明，激活时可能软重启 Android 框架，所有前台应用都会中断。**
+- 从 [Releases](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/latest) 选择 `vivo-xfold-frame-interpolation-22-v2.0.0.zip`。核对[文件大小和 SHA-256](releases/v2.0.0.md)。GitHub 自动生成的源码包不是模块安装包。
+- 相同 ID 可直接覆盖，无需清空数据。老版本留下的延迟值、手动适配偏好不会控制 v2。若要保留原有游戏设置，请先自行备份。
 
-1. 从 Releases 或 `dist/` 取得 `vivo-xfold-frame-interpolation-vX.Y.Z.zip`。
-2. 打开 KernelSU 管理器 → 底部「模块」→ 右上角「安装」→ 选择 zip。
-   安装时会先跑 `customize.sh` 做机型检测：X Fold2 直接通过；X Fold3 Pro / X Fold6 会提示「理论支持、未验证」后继续；
-   其他机型（含无 V 芯片的 X Fold）会**中止安装**并说明原因。
-3. 安装完成后**重启**。
-4. 开机 30 秒左右会再重启一次 zygote（屏幕可能闪黑/重绘一次），这是模块在重启配置 HAL 与 zygote，属预期行为。
-5. 回到模块列表，本模块卡片左下角会出现入口按钮，点它打开 WebUI。
-6. 安装过程中会打印「已按设备自身配置生成声明文件」，说明已从 `/vendor/etc/vivo_config.ini` 复制并追加了插帧声明段；
-   开机时 `service.sh` 会再按系统当前配置重新生成并挂载。
+## 用管理器安装
 
-> 如果卡片上没有入口按钮：检查模块目录的 SELinux 上下文，手工放模块时需要
-> `chcon -R u:object_r:system_file:s0 /data/adb/modules/vivo-xfold-frame-interpolation`
-> （用管理器刷 zip 安装会自动处理）。
+1. 打开 KernelSU 管理器 → 模块 → 从本地安装，选择下载的 ZIP。安装日志会显示机型、系统与组件版本、兼容性提示和可能软重启的提醒。
+2. 若管理器支持热安装，模块会请求执行 `hotinstall.sh`；否则在下次 KernelSU 加载时生效。使用临时 root 的设备整机重启后可能需要重新加载 KernelSU。
+3. 打开游戏魔盒 → 超级帧率，等待初始化。返回管理器的模块卡片，打开 WebUI，刷新后按[使用指南](usage.md)操作。
 
-## 开机日志
+### 4 秒具体指什么？
 
-```
-/data/local/tmp/vivo-xfold-fi.log
-```
-
-正常应包含：等待 `sys.boot_completed` → `chcon` → `bind mount vivo_config.ini` → `restart vivo-configstore-hal-1-0` → `restart zygote`。
-
-## 热安装（无需整机重启）
-
-如果管理器支持热安装（KernelSU 提供 `KSU_HAS_HOT_INSTALL=true`），安装 ZIP 后：
-
-1. 安装器替换模块目录并执行 `hotinstall.sh`
-2. 脚本生成声明、bind mount、重启 config HAL，然后**约 8 秒后重启 zygote**
-3. 屏幕短暂黑屏、所有 App 关闭，属于软重启，不是整机重启；之后能力即生效
-
-日志仍然写在 `/data/local/tmp/vivo-xfold-fi.log`，可以看到 `== hotinstall start` / `bind rc=0` / `zygote scheduled in 8s`。
-
-> 热安装不会执行 `service.sh`（这是 KernelSU 的规定），所以初始化逻辑必须由 `hotinstall.sh` 立即跑一次；本模块已内置。
-> 如果管理器不支持热安装，或者脚本路径非法，KernelSU 会回退为「重启后生效」。
+- 常规启动或 late-load：等待 `sys.boot_completed=1`，再等 4 秒检查声明。
+- 热安装：立即检查。如果确实新增声明，在完成配置 HAL 准备后才安排 4 秒延迟软重启。到时会再次检查挂载和 `system_server` 是否变化。
+- 声明已完整：不重复挂载，也不重启 HAL 或 Android 框架。适配变动时，GameWatch 仍可能单独重载。
+- 手动「重新应用能力」仅在声明缺失时可用，确认后立即复查，可能重载框架。没有额外的系统 Toast 倒计时。
 
 ## 卸载
 
-- KernelSU 中停用或删除模块 → 重启。
-- bind mount 与属性随重启消失，系统恢复原状。
-- 想连游戏魔盒的应用名单一起恢复：WebUI → 「恢复游戏魔盒初始设置」（`pm clear com.vivo.gamecube`）。
-
-## 升级
-
-直接用新 zip 覆盖安装，重启即可。模块配置（导入的应用）保存在游戏魔盒数据库里，不随模块升级丢失。
+在管理器中停用或卸载模块，按提示重启。卸载脚本尝试解除本模块的 GameWatch 挂载，运行时挂载会随整机重启消失。**已写入游戏魔盒数据库的名单不会随挂载消失**。要移除某个配置，建议卸载前在 WebUI 逐项移除。不要把清空游戏魔盒当作常规卸载步骤。

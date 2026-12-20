@@ -1,0 +1,94 @@
+#!/system/bin/sh
+# 公共名单视图与显式清理。只操作插帧功能行；不把游戏魔盒成员关系视为插帧授权。
+sql_label() { printf '%s' "$1" | tr '\t\r\n' '   ' | sed "s/'/''/g"; }
+fi_filter="type='white' AND (function IN ('boost_frame','optimize_power') OR function GLOB 'boost_frame_v3_[0-9]*' OR function GLOB 'optimize_power_v3_[0-9]*')"
+
+prepare_list() {
+    db_ready || die '游戏魔盒数据库尚未就绪，请先打开游戏魔盒的插帧页面'
+    attach=''; fi_rows=''; fi_delete=''; fi_check=''
+    if [ "$PROFILE" != xfold2 ]; then
+        db_candidates
+        managed_pkgs=$candidate
+        attach="ATTACH DATABASE 'file:$FRAME_DB?mode=$1' AS fi;"
+        fi_rows="UNION ALL SELECT pkg_name,label,0,0,length(opti_power_values)>2 FROM fi.frame_inter_support_game"
+        fi_delete='DELETE FROM fi.frame_inter_support_game WHERE pkg_name IN (SELECT pkg FROM targets);'
+        fi_check='INSERT OR ROLLBACK INTO checks SELECT NOT EXISTS(SELECT 1 FROM fi.frame_inter_support_game WHERE pkg_name IN (SELECT pkg FROM targets));'
+    else
+        owned="''"
+        for mark in "$STATE_DIR"/imports/*; do
+            [ -f "$mark" ] && [ ! -L "$mark" ] || continue
+            name=${mark##*/}; case "$name" in ''|*[!A-Za-z0-9_.]*) continue ;; esac
+            owned="$owned,'$name'"
+        done
+        managed_pkgs="SELECT DISTINCT pkg_name FROM game_dimen WHERE pkg_name IN ($owned) AND $fi_filter"
+    fi
+    list_rows="SELECT pkg_name,label,function='boost_frame_v3_60_120' AS hi,function='boost_frame_v3_30_60' AS lo,
+        function='optimize_power' AS power FROM main.game_dimen WHERE $fi_filter $fi_rows"
+    valid_pkg="pkg_name GLOB '[A-Za-z0-9_]*.*' AND pkg_name NOT GLOB '*[^A-Za-z0-9_.]*' AND pkg_name NOT LIKE '%..%' AND substr(pkg_name,-1)!='.'"
+}
+
+list_games() {
+    prepare_list ro
+    _installed=$(installed) || die '无法读取已安装应用'
+    [ -n "$_installed" ] || die '安装列表为空'
+    _rows=$(read_db "$DB" "$attach
+      SELECT pkg_name || char(9) || replace(replace(replace(coalesce(max(label),pkg_name),char(9),' '),char(10),' '),char(13),' ') || char(9) ||
+      CASE WHEN max(hi) AND max(lo) THEN 'dual' WHEN max(hi) THEN '60-120' WHEN max(lo) THEN '30-60' ELSE 'none' END || char(9) ||
+      CASE WHEN max(power) THEN 'power ' ELSE '' END || CASE WHEN pkg_name IN ($managed_pkgs) THEN 'managed' ELSE 'preset' END
+      FROM ($list_rows) WHERE $valid_pkg GROUP BY pkg_name ORDER BY pkg_name;") || die '无法读取插帧名单'
+    # Android 自带 awk 不接受 -v 传入多行文本；两段数据均走 stdin。
+    printf '%s\n' "$_installed" '--' "$_rows" | awk -F '\t' '$0=="--" {rows=1;next} !rows {installed[$1]=1;next} $1 in installed' || die '筛选已安装应用失败'
+}
+
+backup_one() {
+    # SQLite 在线快照包含已提交的 WAL，不复制裸主文件。
+    sqlite3 -batch -bail -readonly -cmd '.timeout 3000' "$1" ".backup '$2'" || die '备份失败，未执行清理'
+    [ -s "$2" ] && [ "$(sqlite3 -batch -bail -readonly "$2" 'PRAGMA quick_check;')" = ok ] || die '备份校验失败，未执行清理'
+}
+
+clean_presets() {
+    lock_db
+    prepare_list rw
+    if [ -n "$1" ]; then
+        check_pkg "$1"
+        where_pkg="pkg_name='$1'"
+        keep_sql=''
+    else
+        apps=$(installed) || die '无法确认已安装应用，未清理'
+        [ "$(printf '%s\n' "$apps" | wc -l)" -gt 50 ] && printf '%s\n' "$apps" | grep -qxF "$GC" || die '安装列表不完整，未清理'
+        keep_sql=$(printf '%s\n' "$apps" | awk -v q="'" '/^[A-Za-z0-9_.]+$/ {print "INSERT OR IGNORE INTO keep VALUES(" q $0 q ");"}') || die '无法解析安装列表'
+        [ -n "$keep_sql" ] || die '安装列表异常'
+        where_pkg='pkg_name NOT IN (SELECT pkg FROM keep)'
+    fi
+    backup="$STATE_DIR/backups/$(date +%Y%m%d-%H%M%S)-$$"
+    mkdir -p "$STATE_DIR/backups" && mkdir "$backup" || die '无法建立备份目录'
+    backup_one "$DB" "$backup/support_dimension_list.db"
+    if [ "$PROFILE" != xfold2 ]; then backup_one "$FRAME_DB" "$backup/frame_inter_list.db"; fi
+    _out=$(printf '%s\n' ".bail on
+$attach
+PRAGMA temp_store=MEMORY;
+BEGIN IMMEDIATE;
+CREATE TEMP TABLE checks(ok INTEGER NOT NULL CHECK(ok=1));
+CREATE TEMP TABLE keep(pkg TEXT PRIMARY KEY);
+$keep_sql
+CREATE TEMP TABLE targets AS SELECT DISTINCT pkg_name AS pkg FROM ($list_rows)
+WHERE $valid_pkg AND $where_pkg AND pkg_name NOT IN ($managed_pkgs) AND pkg_name NOT IN ($owned);
+DELETE FROM main.game_dimen WHERE pkg_name IN (SELECT pkg FROM targets) AND $fi_filter;
+$fi_delete
+INSERT OR ROLLBACK INTO checks SELECT NOT EXISTS(SELECT 1 FROM main.game_dimen WHERE pkg_name IN (SELECT pkg FROM targets) AND $fi_filter);
+$fi_check
+COMMIT;
+SELECT count(*) FROM targets;" | db_cli "file:$DB?mode=rw" 2>&1) || die "清理失败：$_out"
+    case "$_out" in ''|*[!0-9]*) die '未收到有效的清理回执' ;; esac
+    [ -z "$1" ] || [ "$_out" = 1 ] || die '该项已变化或并非预置项，请刷新'
+    echo "已清理 $_out 个预置应用的插帧配置。备份：$backup"
+}
+
+reset_gc() {
+    lock_db
+    result=$(pm clear --user 0 "$GC" 2>&1) || die "游戏魔盒清空失败：$result"
+    [ "$result" = Success ] || die "未确认清空成功：$result"
+    # 旧导入标记另存，不再据此接管新建的厂商记录。
+    mv "$STATE_DIR/imports" "$STATE_DIR/imports-before-reset-$(date +%s)-$$" || die '魔盒已清空，旧导入登记归档失败'
+    echo '已清空主用户的游戏魔盒数据。请重新打开游戏魔盒初始化。'
+}

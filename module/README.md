@@ -1,35 +1,16 @@
-# module/
+# 模块源码
 
-这是可直接刷入的 KernelSU 模块目录，结构：
+这里不是可以直接压缩安装的目录。请在仓库根目录按[构建说明](../README.md#从源码构建)运行构建器，生成包含 `bin/gw-config.dex` 的 ZIP。不要直接把整个目录复制到手机。
 
-```
-module.prop         模块元信息（id = vivo-xfold-frame-interpolation）
-customize.sh        安装时机型检测 + 请求热安装（MODULE_HOT_INSTALL_REQUEST）
-hotinstall.sh       热安装时立即执行的应用入口（KernelSU 不会执行 service.sh）
-bin/apply.sh        生成声明 -> bind mount -> 重启 HAL/zygote（service 与 hotinstall 共用）
-bin/gen-ini.sh      基于设备自身 ini 生成带声明段的副本
-post-fs-data.sh     刻意留空：此阶段挂 /vendor 会导致 init SIGABRT
-service.sh          开机后等 sys.boot_completed → 挂 vivo_config.ini → 重启 HAL/zygote
-bin/vivo-memc.sh    后端脚本（状态/导入/移除/清理/恢复/重启）
-webroot/            KernelSU WebUI（原生 JS + CSS，无构建步骤）
-system/             被 bind mount 的 vivo_config.ini 等只读素材
-```
+| 入口 | 作用 |
+|---|---|
+| `customize.sh` | 严格机型检测、兼容性和软重启提示、按机型准备资源、请求热安装。 |
+| `service.sh` / `hotinstall.sh` | 常规启动和热装入口。`post-fs-data.sh` 不挂载配置。 |
+| `bin/apply.sh` / `bin/gen-ini.sh` | 在 init 视图检查声明；缺失才生成副本并申请重载。 |
+| `bin/gw-config.sh` | GameWatch 自动适配、监听诊断和卸载恢复。生成器来自 [GwConfig.java](../helper/GwConfig.java)。 |
+| `profiles/device.sh` | 型号分派、能力和版本诊断、锁。 |
+| `profiles/pd2266-db.sh` / `profiles/pd2337-db.sh` | 单库和双库后端。Fold2 的 XML 只在匹配设备安装时复制。 |
+| `webroot/` / `bin/vivo-memc.sh` | 管理器界面和命令分派。`bin/lists.sh` 处理名单、备份与显式清理。 |
+| `uninstall.sh` | 尝试解除模块自己的 GameWatch 覆盖，不清空游戏魔盒。 |
 
-打包：`../scripts/build-module.sh`，产物在 `../dist/`。
-
-## 后端命令
-
-```bash
-sh bin/vivo-memc.sh status                 # 能力/声明/请求值/生效值
-sh bin/vivo-memc.sh installed               # 已安装包名列表
-sh bin/vivo-memc.sh games                   # 当前已配置应用（pkg/label/mode/flags）
-sh bin/vivo-memc.sh add <pkg> [label]       # 导入：写齐三档所需的行
-sh bin/vivo-memc.sh remove <pkg>            # 移除：删掉本模块管理的行
-sh bin/vivo-memc.sh set-mode <pkg> 60-120|30-60|dual
-sh bin/vivo-memc.sh set-flag <pkg> power|sr|light on|off
-sh bin/vivo-memc.sh set-label <pkg> <label>
-sh bin/vivo-memc.sh prune                   # 删除未安装应用的预置行（先备份）
-sh bin/vivo-memc.sh restart-gc              # 重启游戏助手
-sh bin/vivo-memc.sh reapply-cap             # 重新挂载声明并重启 HAL/zygote
-sh bin/vivo-memc.sh reset-gc                # pm clear 游戏魔盒（危险）
-```
+只读检查：在已安装模块目录执行 `sh bin/vivo-memc.sh status`，查看声明、请求、GameWatch 模式和监听；`games` 查看本机已安装应用的插帧配置。写入操作请使用带确认和回读的 WebUI。

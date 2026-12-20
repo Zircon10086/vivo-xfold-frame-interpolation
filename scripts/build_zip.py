@@ -1,35 +1,20 @@
 #!/usr/bin/env python3
-"""打包 module/ 为 KernelSU 可刷入的 zip。"""
-import os
+"""Compatibility entry point: all builds must compile GwConfig and use the allowlist."""
+from pathlib import Path
 import sys
-import time
-import zipfile
+from build_pd2337 import MODULE, PACK, build
 
-
-def build(root: str, out: str) -> int:
-    entries = []
-    for dp, dn, fn in os.walk(root):
-        for f in fn:
-            if f == ".DS_Store":
-                continue
-            p = os.path.join(dp, f)
-            entries.append((p, os.path.relpath(p, root).replace("\\", "/")))
-    entries.sort(key=lambda x: x[1])
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    if os.path.exists(out):
-        os.remove(out)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for p, rel in entries:
-            st = os.stat(p)
-            zi = zipfile.ZipInfo(rel, time.localtime(st.st_mtime)[:6])
-            zi.external_attr = (0o755 if p.endswith(".sh") else 0o644) << 16
-            zi.compress_type = zipfile.ZIP_DEFLATED
-            with open(p, "rb") as fh:
-                z.writestr(zi, fh.read())
-    return len(entries)
-
-
-if __name__ == "__main__":
-    root, out = sys.argv[1], sys.argv[2]
-    n = build(root, out)
-    print(f"{out}  ({n} files)")
+if __name__ == '__main__':
+    if len(sys.argv) == 1:
+        build()
+    elif len(sys.argv) == 3 and Path(sys.argv[1]).resolve() == MODULE.resolve():
+        dest = Path(sys.argv[2]).resolve()
+        if dest.suffix.lower() != '.zip':
+            raise SystemExit('Expected ZIP output path')
+        build()
+        if dest != PACK.resolve():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with dest.open('xb') as out:
+                out.write(PACK.read_bytes())
+    else:
+        raise SystemExit('Use python3 scripts/build_pd2337.py or build_zip.py module out.zip')

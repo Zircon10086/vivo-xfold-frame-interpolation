@@ -1,0 +1,1 @@
+CREATE TABLE `game_dimen` (`game_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `function` TEXT, `type` TEXT, `pkg_name` TEXT, `label` TEXT, `channel` TEXT, `oversea` INTEGER NOT NULL, `game_index` INTEGER NOT NULL, `support_sdk` INTEGER NOT NULL, `frame_inter_value` INTEGER NOT NULL);

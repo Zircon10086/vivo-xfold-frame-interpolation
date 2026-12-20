@@ -2,30 +2,111 @@ name: build-module
 
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  PACKAGE: vivo-xfold-frame-interpolation-22-v2.0.0.zip
+  ACCEPTED_SHA256: 1fc90e9a802465e76ab9256c27a9283088001c2a447ebaef3017ae2e1c076cf5
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test installation, profiles, rollback and WebUI
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          if ! command -v sqlite3; then sudo apt-get update && sudo apt-get install -y sqlite3; fi
+          python3 -B -m unittest discover -s tests -p 'test_*.py' -v
+          node --check module/webroot/app.js
+          node tests/webui.cjs
+          bash scripts/check-payload.sh
 
-      - name: 安装检测逻辑自测
-        run: bash scripts/test-customize.sh
+  build:
+    # Match the compression backend of the device-tested ZIP, not just its filenames.
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.0'
+      - name: Compile GameWatch helper and build twice
+        shell: pwsh
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_21_X64
+          python -c "import sys,zlib; print(sys.version, zlib.ZLIB_RUNTIME_VERSION)"
+          python -B scripts/build_pd2337.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B scripts/build_pd2337.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $path = "dist/retest/$env:PACKAGE"
+          if ((Get-FileHash -LiteralPath $path).Hash -ne $env:ACCEPTED_SHA256) { throw 'Not the device-tested ZIP' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: module-zip
+          path: dist/retest/${{ env.PACKAGE }}
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: 载荷完整性检查
-        run: bash scripts/check-payload.sh
-
-      # tag 推送 -> 校验并发布 immutable release；PR / 手动触发 -> 只做 dry-run 校验
-      - name: 校验并发布模块
+  precheck:
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: module-zip
+          path: dist
+      - name: Verify contents and tested digest
+        run: |
+          echo "$ACCEPTED_SHA256  dist/$PACKAGE" | sha256sum -c -
+          bash scripts/check-payload.sh "dist/$PACKAGE"
+      - name: KernelSU Modules dry run
         uses: KernelSU-Modules/tools/actions/module-release@424471eacf6c0bd00e8e3708980f6b1882b5bf33
         with:
-          module-dir: module
-          release-notes-file: CHANGELOG.md
-          dry-run: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'false' || 'true' }}
+          zip: dist/${{ env.PACKAGE }}
+          tag: v2.0.0
+          release-notes-file: docs/releases/v2.0.0.md
+          require-immutable: 'true'
+          dry-run: 'true'
+
+  release:
+    needs: precheck
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v2.0.0'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: module-zip
+          path: dist
+      - name: Verify approved bytes and tag
+        run: |
+          echo "$ACCEPTED_SHA256  dist/$PACKAGE" | sha256sum -c -
+          grep -Fx "version=$GITHUB_REF_NAME" module/module.prop
+      - name: Publish immutable release
+        uses: KernelSU-Modules/tools/actions/module-release@424471eacf6c0bd00e8e3708980f6b1882b5bf33
+        with:
+          zip: dist/${{ env.PACKAGE }}
+          release-notes-file: docs/releases/v2.0.0.md
+          require-immutable: 'true'
+          dry-run: 'false'

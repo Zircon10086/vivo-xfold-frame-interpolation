@@ -1,123 +1,47 @@
-# 原理
+# 插帧是怎样生效的
 
-本文记录「为什么 X Fold 需要这个模块」以及整条链路，来自对 `com.vivo.gamecube`（游戏魔盒）、
-`com.vivo.gamewatch`（游戏助手/GameWatch）与系统显示服务的反编译分析。类名与字段名保留原文以便检索，
-不包含任何厂商二进制。
+游戏侧栏出现选项，说明游戏魔盒找到了配置。要让选择生效，系统还需要识别设备能力，且 GameWatch 要监听游戏魔盒发出的请求。v2 分别检查这三件事。
 
-## 1. 能力声明：`vivo.hardware.game.memc`
+## 1. 设备能力
 
-系统把「是否允许游戏插帧」做成 HAL 属性，游戏侧栏的入口与 GameWatch 的请求下发都要先看它：
+普通启动和热安装共用 `bin/apply.sh`，先串行检查 init 挂载视图里的 `/vendor/etc/vivo_config.ini`。目标声明是：
 
 ```ini
-# /vendor/etc/vivo_config.ini 片段
 [vivo.hardware.game.memc]
-java-game-opt-hal-support=true
+version=nova
+sdk_version=nova
 ```
 
-X Fold 系列的出厂配置把这段裁掉（或置 false），所以即使硬件支持 MEMC，UI 也不给入口。
+- 已有完整声明：跳过挂载、配置 HAL 和 zygote 重启，仍可检查 GameWatch 与同步名单。
+- 声明缺失：以当前设备的文件生成副本，挂载并验证后才请求重载。热安装延迟期间若 `system_server` 已改变、挂载消失或声明不再有效，不会再重启框架。
+- 文件不可读、声明重复或不完整、非预期挂载：保留原状，不猜测或覆盖。
 
-模块的做法：不改 `/vendor` 分区（不可写、会破坏 verity），而是**运行时 bind mount** 一份补上该段的
-`vivo_config.ini`，再重启 `vivo-configstore-hal` 与 zygote 让 `SystemProperties` 重新读取。
+模块不分发整份厂商 INI，也不在 `post-fs-data` 阶段挂载 `/vendor`。早期测试中，过早挂载曾导致启动失败。
 
-> 坑：在 `post-fs-data.sh` 阶段做这个挂载会让 init 在 zygote 启动前 SIGABRT，表现为卡 logo。
-> 必须在 `sys.boot_completed=1` 之后再挂，代价是开机多一次 zygote 重启。
+## 2. GameWatch 与机型路由
 
-## 1.5 声明文件的生成方式（v1.8.0 起）
+X Fold2 样本中的原厂配置已包含 PD2266 路由；X Fold3 Pro 的部分系统虽能显示插帧选项，但原始 GameWatch 配置中缺少 PD2337 路由，监听未注册。
 
-模块不附带任何机型的 `vivo_config.ini`（否则会把该机型的全部配置强加给别的设备）。改为：
+[生成器](../helper/GwConfig.java) 在设备上读取 GameWatch 内置、缓存、共享和 provider 的候选配置。已有适配直接沿用。缺少时，尝试从版本最高且可识别的来源补齐当前机型，生成版本 `10086` 的本地副本。遇到冲突、未知格式或不具备版本优先条件时停止，而不是改写原文件。
 
-1. **安装时**：`customize.sh` 读取 `/vendor/etc/vivo_config.ini`，复制到 `$MODPATH/vivo_config.ini`；
-   若其中没有 `[vivo.hardware.game.memc]` 段，就在末尾追加：
+模块检查只读挂载、内容和进程视图，必要时单独重载 GameWatch。切换失败时尝试恢复原视图。判断监听要匹配 **GameWatch 的 PID**，仅有 `system_server` 注册不算。进程刚启动时可能需要等一会再查。
 
-   ```ini
-   [vivo.hardware.game.memc]
-   version=nova
-   sdk_version=nova
-   ```
+## 3. 游戏魔盒名单
 
-2. **每次开机**：`service.sh` 再读一次系统当前的 `/vendor/etc/vivo_config.ini`，生成
-   `/data/local/tmp/vivo_config.memc.ini`（同样追加该段），然后 bind mount 覆盖 `/vendor/etc/vivo_config.ini`
-   —— 这样 OTA 改过原文件也能自动跟随，不会用到过期的副本。
+- X Fold2 使用 `support_dimension_list.db` 的 `game_dimen`。典型功能行包括 `boost_frame`、`boost_frame_v3_60_120`、`optimize_power`、`optimize_power_v3_60_30_60`。只写功能开关不一定会出现对应档位。
+- X Fold3 Pro 还读取 `frame_inter_list.db` 的 `frame_inter_support_game`，其中 `boost_frame_values` 和 `opti_power_values` 决定可用档位。双库后端挂接专表、校验列和写入结果，失败则回滚。OriginOS 7 样本的新表还要求显式提供 `max_effective_fps`、`monster_frame_depress` 和 `monster_frame_inter`。
+- X Fold6 通过设备检查后才尝试双库逻辑。此路径仍需真机验证。
 
-3. **热安装**：安装完成时 KernelSU 会执行 `hotinstall.sh`（`MODULE_HOT_RUN_SCRIPT`），
-   它调用 `bin/apply.sh` 立即完成 1、2 两步并延迟重启 zygote；`service.sh` 只在开机/late-load 时执行。
+名单只描述支持能力。游戏魔盒成员关系和当前选中的档位仍由游戏魔盒管理，安装模块不会替每个应用写入开启请求。
 
-4. **回退**：读不到系统 ini 时，才用安装时生成的 `$MODDIR/vivo_config.ini`；再失败则记录日志并跳过挂载。
+## 4. 验证实际请求
 
-其它机型的配置项因此全部保持原样；能否插帧仍取决于该机型是否有 MEMC 硬件与游戏魔盒链路。
+打开目标游戏后切换档位。`gamecube_frame_interpolation` 中的 `1:9:<pid>:60:120` 表示请求开启、场景 9、目标进程、渲染帧率和目标帧率。`1:9:<pid>:30:60` 对应省电路径。旧款 Fold2 的场景判断和显示用例分析保留在[历史记录](analysis/phase-7.md)，不能把其中每个数值直接推广到新 ROM。
 
-## 2. 白名单：`game_dimen` 表
+连接 ADB 后可用只读采样脚本（支持 PD2266、PD2337）：
 
-游戏魔盒判断「某个应用能不能插帧」并不看属性，而是查自己的数据库：
-
-```
-/data/data/com.vivo.gamecube/databases/support_dimension_list.db
-  table game_dimen(game_id, function, type, pkg_name, label, channel,
-                   oversea, game_index, support_sdk, frame_inter_value)
+```sh
+python3 scripts/observe_game.py com.example.game --seconds 45
 ```
 
-与本项目相关的行：
-
-| function | 作用 |
-|---|---|
-| `boost_frame` | 开启「游戏插帧」功能（提升帧率）|
-| `boost_frame_v3_60_120` | 提升帧率档的 60→120 参数 |
-| `optimize_power` | 开启「优化功耗」功能 |
-| `optimize_power_v3_60_30_60` | 优化功耗档的 30→60 参数，**同时决定第三档 radio 是否显示** |
-| `screen_light_effect` | 视效增强（全局行为，无需独立开关）|
-
-关键点：
-
-- `game_index` 必须写 **9**。GameWatch 在 `measured <= depress` 时会走 `V(scene)` 判断，
-  只有 `scene ∈ {9,13,16,21,25}` 返回 true，否则把 depress 归零、报文变成 `{…,0}`，系统据此关掉插帧。
-- **不要**写 `boost_frame_v3_30_60`：`support_sdk=0` 时系统拿到的是 -100，
-  `e9.i.b()` 里的三段 if 会全部执行，最后执行的 30 段用 `30_60` 把目标覆盖成 60。
-
-## 3. 三档面板的可见性
-
-`FrameInterViewV3` 创建三个 radio：
-
-- 关闭（`rb_close`）：常驻
-- 提升帧率（`rb_boost_frame`）：`e9.k.b..i` 任一命中（即 `boost_frame_v3_*`）
-- 优化功耗（`rb_opti_power`）：`frameinterpolation.k.u(pkg)` →
-  `e9.k.k || e9.k.l || e9.k.j` → `optimize_power_v3_60_30_60` / `_90_45_90` / `_120_60_120`
-
-所以只写 `optimize_power`（功能行）不会让第三档出现，必须同时写 `optimize_power_v3_60_30_60`。
-
-## 4. 请求链路
-
-```
-游戏侧栏选档
-  └─ GameCube 写 settings: gamecube_frame_interpolation = "1:9:<pid>:<depress>:<target>"
-       └─ GameWatch 解析：scene=9, depress, target
-            └─ 6/7 参 IC payload → NovaUsecaseControllerV1 case 258
-                 └─ mGameMemcFps = depress （非 Nova 分支，values[5]）
-                      └─ computeUsecaseForGame: memcFps==60 || target==120 → 60995（120Hz）
-                           └─ dumpsys display 里 frameRateOverride 把游戏 uid 压到 60 渲染、合成到 120
-```
-
-验证值：
-
-| 档位 | `gamecube_frame_interpolation` | `gamecube_memc_effective` | 显示用例 |
-|---|---|---|---|
-| 关闭 | `0:-1:<pid>:0:0` | 0 | 默认 |
-| 提升帧率 | `1:9:<pid>:60:120` | 60 | 60995 / 120Hz |
-| 优化功耗 | `1:9:<pid>:30:60` | 30 | 60993 / 60Hz |
-
-## 5. 为什么不做 Xposed / LSPosed
-
-早期尝试过 Xposed 模块（hook `GameWatch` 的请求构造），结论：
-
-- Vector 2.2 在本机（OriginOS 6 / Android 16）把模块列为「运行中」、作用域也对，但进程里既无
-  `XposedBridge` 日志也无 `android.util.Log`，用最小探测器证实**根本没有注入模块类**。
-- 改配置表 + 属性声明这条路完全不需要 hook，稳定性更好，也不依赖 LSPosed 生态。
-
-`legacy/lsposed-module` 保留当年的代码，仅供研究，未维护。
-
-## 6. 与 `support_sdk` 的关系
-
-`support_sdk` 是「该游戏是否有原生帧率上报」的标记：
-
-- `0`：系统传 -100，三段判断全跑（结论见上）。
-- `≠0`：系统传 `sp_game_fps_origin` 里的实测帧率，只跑匹配的那一段。实测绝区零菜单只有 30 帧，
-  因此「自适应」会把 60 帧游戏降成 30→60，不适合作为默认策略。
+将包名替换为当前游戏；多设备时使用 `--serial`。脚本不启动应用、不切换档位。对照前台 PID、请求、系统反馈、监听与关/开画面。面板刷新率和 MEMC 节点都不是实际插值帧的计数器。

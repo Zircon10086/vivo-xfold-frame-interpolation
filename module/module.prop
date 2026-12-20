@@ -1,6 +1,6 @@
 id=vivo-xfold-frame-interpolation
-name=vivo X Fold 插帧解锁
-version=v1.8.1
-versionCode=13
+name=vivo X Fold 游戏插帧
+version=v2.0.0
+versionCode=22
 author=ZiRCON
-description=为vivo X Fold 2解锁游戏插帧功能，不支持其他设备。X Fold 3 Pro/6可能兼容，尚未验证。
+description=X Fold2 / X Fold3 Pro / X Fold6（实验）。自动适配 GameWatch，应用与档位由你选择；系统更新后请复查兼容性。

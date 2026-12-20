@@ -2,8 +2,8 @@
 # KernelSU Modules 展示用元数据；version/versionCode 来自 release ZIP 里的 module.prop
 schemaVersion: 1
 id: vivo-xfold-frame-interpolation
-name: vivo X Fold 插帧解锁
-summary: 为 vivo X Fold 2 解锁游戏插帧（60→120 / 30→60），需 KernelSU
+name: vivo X Fold 游戏插帧
+summary: 为 X Fold2 和 X Fold3 Pro 管理游戏插帧，自动适配 GameWatch；X Fold6 实验性支持
 description: docs/store/description.md
 license: AGPL-3.0-or-later
 homepage: https://github.com/Zircon10086/vivo-xfold-frame-interpolation

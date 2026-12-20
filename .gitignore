@@ -1,5 +1,17 @@
-# 构建产物（保留 dist 目录说明，但忽略 zip）
-dist/*.zip
+# 发布包只放在 Release，不提交生成的 DEX 或设备样本
+/dist/
+/archive/
+/profiles/xfold2/
+/module/gw/
+*.dex
+*.apk
+*.zip
+*.db
+*.db-wal
+*.db-shm
+*.class
+__pycache__/
+*.pyc
 
 # 系统与编辑器
 .DS_Store
@@ -16,9 +28,6 @@ Thumbs.db
 /tools/
 reports/*.tsv
 reports/*.log
-
-# 构建产物
-dist/*.zip
 
 # 本地临时
 *.bak

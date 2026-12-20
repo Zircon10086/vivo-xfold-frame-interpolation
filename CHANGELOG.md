@@ -1,6 +1,15 @@
 # 更新日志
 
-## v1.8.1
+## v2.0.0 · 2026-12-20
+
+- 同一安装包按机型分派。X Fold3 Pro 已通过 OriginOS 7 真机测试；X Fold2 保留单库和专用资源，本版未做真机回归；X Fold6 仅实验性检测。其他机型不再开放试装。
+- 自动检查本机 GameWatch 配置，已有适配沿用原厂路由；需要时生成 10086 只读副本。不强制开启应用的插帧开关。
+- X Fold3 Pro 同步游戏魔盒的两张插帧配置表，兼容新必填字段，写入后核验。进入 WebUI 不再自动清理预置；移除预置、批量清理和重置分别二次确认。
+- 经典 WebUI 改为双列应用卡，新增弹窗和提示动效。没有适配模式选择和延迟滑块。
+- 热安装与开机检查使用固定 4 秒延迟。安装日志提示可能软重启；已有完整声明时不重复挂载或重启框架。
+- [安装说明与本版校验值](docs/releases/v2.0.0.md)
+
+## v1.8.1（历史开发版）
 
 - **支持 KernelSU 热安装（hot install）与 late-load**：`customize.sh` 在管理器支持时声明 `MODULE_HOT_INSTALL_REQUEST` 并指定 `MODULE_HOT_RUN_SCRIPT=hotinstall.sh`，安装完成后立即执行一次应用逻辑，无需整机重启
 - 新增 `bin/gen-ini.sh`、`bin/apply.sh`：生成声明文件 → bind mount → 重启 config HAL →（延迟）重启 zygote 的流程集中到一处，`service.sh` 与 `hotinstall.sh` 共用
