@@ -3,7 +3,7 @@
 schemaVersion: 1
 id: vivo-xfold-frame-interpolation
 name: vivo X Fold 游戏插帧
-summary: 为 X Fold2 和 X Fold3 Pro 管理游戏插帧，自动适配 GameWatch；X Fold6 实验性支持
+summary: X Fold2 / X Fold3 Pro 游戏插帧；匹配的 X Fold3 Pro 可逐应用调档、设置插帧温控和普通超分资格。X Fold6 实验性适配
 description: docs/store/description.md
 license: AGPL-3.0-or-later
 homepage: https://github.com/Zircon10086/vivo-xfold-frame-interpolation

@@ -1,4 +1,4 @@
-"""Build unified v2 without bundling any GameWatch archive or prebuilt helper."""
+"""Build the unified module without bundling any GameWatch archive or prebuilt helper."""
 import hashlib
 import io
 import os
@@ -9,13 +9,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'module'
-VERSION = 'v2.0.0'
-CODE = '22'
-PACK = ROOT / 'dist' / 'retest' / f'vivo-xfold-frame-interpolation-{CODE}-{VERSION}.zip'
+VERSION = 'v3.0.0'
+CODE = '29'
+PACK = ROOT / 'dist' / 'v3' / f'vivo-xfold-frame-interpolation-{CODE}-{VERSION}.zip'
 FILES = '''module.prop customize.sh service.sh hotinstall.sh post-fs-data.sh uninstall.sh
 bin/vivo-memc.sh bin/gw-config.sh bin/delay.sh bin/apply.sh bin/gen-ini.sh bin/lists.sh
+bin/v3-apps.sh bin/v3-sr.sh bin/v3-member.sh bin/v3-takeover.sh
 profiles/device.sh profiles/pd2266-db.sh profiles/pd2337-db.sh profiles/pd2266/FrameInterConfigList.xml
-webroot/app.js webroot/index.html webroot/style.css'''.split()
+webroot/motion.js webroot/app.js webroot/index.html webroot/style.css'''.split()
 SDK = Path(os.getenv('ANDROID_SDK_ROOT') or os.getenv('ANDROID_HOME') or '.')
 JDK = os.getenv('JAVA_HOME')
 JAVA = Path(JDK) / 'bin' / ('java.exe' if os.name=='nt' else 'java') if JDK else 'java'
@@ -54,6 +55,9 @@ def build():
     prop=dict(line.split('=',1) for line in entries['module.prop'].decode().splitlines())
     check(prop['version']==VERSION and prop['versionCode']==CODE,'unexpected module version')
     check(prop['id']=='vivo-xfold-frame-interpolation','module id changed')
+    check((VERSION + ' profile=').encode() in entries['customize.sh'],'installer version mismatch')
+    html=entries['webroot/index.html']
+    check(html.index(b'src="motion.js"') < html.index(b'src="app.js"'),'UI components must load before app')
     for k,v in entries.items():
         check(not v.startswith(b'\xef\xbb\xbf') and (not k.endswith('.sh') or b'\r' not in v),f'bad encoding: {k}')
     check(b'frame_inter_support_game' not in entries['profiles/pd2266-db.sh'],'cross-profile call in Fold2')

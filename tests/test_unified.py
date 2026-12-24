@@ -6,6 +6,78 @@ import unittest
 from test_pd2337 import MODULE, ROOT, shell, script
 
 
+# No real Android commands are invoked. Keep state counters on disk in the
+# disposable test tree so that command substitutions see the same samples.
+ENTRY_MOCK = r'''
+getprop(){
+    case "$1" in
+        ro.vivo.product.model) echo "${MODEL:-PD2337}" ;;
+        ro.product.model) echo V2545A ;;
+        ro.build.version.sdk) echo "${SDK_MOCK-37}" ;;
+        ro.vivo.product.version) echo "${ROM_MOCK-PD2337B_A_17.3.9.2.W10.V000L1}" ;;
+        persist.vivo.displayic.ver) echo "${IC_MOCK-NT72327_IC3.0_V3.5}" ;;
+        ro.vivo.product.overseas) echo no ;;
+    esac
+}
+dumpsys(){
+    case "$1:$2" in
+        package:com.vivo.gamecube) echo "    versionCode=${CUBE_MOCK-1500702} minSdk=29" ;;
+        package:com.vivo.gamewatch) echo "    versionCode=${WATCH_MOCK-250008} minSdk=30" ;;
+        *) return 1 ;;
+    esac
+    [ "${MOCK_FAIL:-}" != dumpsys ]
+}
+am(){
+    case "$*" in
+        get-current-user)
+            if [ "${MOCK_FAIL:-}" = last_user ] && [ -f third ]; then echo 0; return 1; fi
+            echo "${USER_MOCK-0}"; [ "${MOCK_FAIL:-}" != user ] ;;
+        *) echo "$*" >> actions; echo ignored; [ "${MOCK_FAIL:-}" != force ] ;;
+    esac
+}
+ps(){
+    [ "$*" = '-A -o UID,PID,NAME' ] || return 1
+    echo 'UID PID NAME'; echo '0 1 init'
+    [ "${MOCK_FAIL:-}" = truncated ] || echo '1000 6122 system_server'
+    echo '1000 7346 com.vivo.gamewatch'; echo '1000 8444 com.vivo.gamecube.other'
+    echo '66601000 4421 com.vivo.gamecube:assistantui'
+    if [ -f actions ]; then
+        case "${MOCK_FAIL:-}" in
+            survived) echo '1000 5444 com.vivo.gamecube:daemon' ;;
+            respawn) echo '1000 9988 com.vivo.gamecube:assistantui' ;;
+            after) return 1 ;;
+            delayed) if [ ! -f waited ]; then echo '1000 5444 com.vivo.gamecube:daemon'; fi ;;
+        esac
+    else
+        if [ -f second ]; then : > third; elif [ -f first ]; then : > second; else : > first; fi
+        case "${MOCK_FAIL:-}" in
+            idle) : ;;
+            malformed) echo 'system 22 com.vivo.gamecube' ;;
+            new_pid) if [ -f third ];then echo '1000 9999 com.vivo.gamecube:daemon'; else echo '1000 5444 com.vivo.gamecube:daemon';fi ;;
+            *) echo "1000 5444 com.vivo.gamecube${SUFFIX-:daemon}" ;;
+        esac
+    fi
+    [ "${MOCK_FAIL:-}" != ps ]
+}
+sleep(){ : > waited; }
+cmd(){ [ "$1" = settings ] || return 1; shift; settings "$@"; }
+settings(){
+    [ "$1" = --user ] && [ "$2" = 0 ] && [ "$3" = get ] || return 1
+    if [ "$4:$5" = "${CHANGE:-}" ] && { [ "${RACE:-0}" = 0 ] || [ -f second ]; }; then
+        [ "${MOCK_FAIL:-}" != silent ] || return 0
+        echo "${VALUE-}"; [ "${MOCK_FAIL:-}" != read ]; return $?
+    fi
+    case "$4:$5" in
+        system:current_game_package|secure:current_game_package) echo '' ;;
+        system:gamecube_frame_interpolation) echo '0:-1:16864:0:0' ;;
+        system:gamecube_frame_interpolation_for_sr|secure:gamecube_frame_interpolation_for_xpq|secure:gamecube_super_resolution|system:gamecube_memc_effective) echo null ;;
+        system:nova_memc_status|system:nova_sr_status|system:vivo_sr_status|global:vsr_value_from_gamecube|system:is_game_mode|secure:is_game_mode) echo 0 ;;
+        *) return 1 ;;
+    esac
+}
+'''
+
+
 class Unified(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -22,6 +94,8 @@ class Unified(unittest.TestCase):
             dest.write_bytes(data.encode())
         for entry in ['bin/gw-config.dex','profiles/pd2266/FrameInterConfigList.xml']:
             f=self.root/entry;f.parent.mkdir(exist_ok=True,parents=True);f.write_bytes(b'sample')
+        # The installer must check this payload, but these tests do not run it.
+        (self.root/'bin/v3-takeover.sh').write_bytes(b':\n')
         self.prelude='''
 getprop(){ case "$1" in ro.vivo.product.model) echo "$MODEL";; ro.product.model) echo V2545A;; ro.build.version.sdk) echo 99;; ro.vivo.product.version) echo Future;; esac; }
 dumpsys(){ echo '    versionCode=999999 minSdk=30'; }
@@ -69,6 +143,105 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
             self.assertIn('4 秒',notice);self.assertIn('已有完整声明',notice)
             self.assertIn(notice.removeprefix('! '),(self.root/'install.log').read_text('utf8'))
 
+    def test_stable_compatibility_messages(self):
+        src=self.prelude+ENTRY_MOCK+script('customize.sh')
+        for options,want in [({},'版本均匹配'),({'CUBE_MOCK':'1500703'},'游戏魔盒=1500703（验证版本 1500702）'),
+                             ({'WATCH_MOCK':'250008x'},'GameWatch=未知（验证版本 250008）'),
+                             ({'MOCK_FAIL':'dumpsys'},'游戏魔盒=未知'),({'SDK_MOCK':'36'},'SDK=36（验证版本 37）'),
+                             ({'ROM_MOCK':'other'},'ROM=other（验证版本 PD2337B_A_17.3.9.2.W10.V000L1）'),
+                             ({'MODEL':'PD2266'},'尚无已验证'),({'MODEL':'PD2545'},'尚无已验证')]:
+            with self.subTest(options=options):
+                output=shell(src,self.root,**options)
+                log=(self.root/'install.log').read_text('utf8').splitlines()[-1]
+                for result in (output,log):
+                    self.assertIn('v3.0.0 profile=',result)
+                    self.assertIn('compat='+('untested' if options else 'matched'),result)
+                    self.assertIn(want,result)
+                    self.assertIn('可能会软重启',result)
+                    self.assertIn('安装不保证实际插帧',result)
+                    if not options:self.assertNotRegex(result,'不兼容|未经验证|不匹配')
+                self.assertIn('热安装',output)
+
+    def test_pro_requires_takeover_payload(self):
+        (self.root/'bin/v3-takeover.sh').write_bytes(b'')
+        self.assertIn('缺少组件：v3-takeover',self.install('PD2337',False))
+        self.assertIn('hotinstall.sh',self.install('PD2266'))
+
+    def check_entry(self, expected, **env):
+        with TemporaryDirectory(dir=self.root) as tmp:
+            src=self.prelude+ENTRY_MOCK+script('profiles/device.sh')+'\nset -u\nselect_device || exit 2\nwebui_entry_stop\n'
+            result=shell(src,Path(tmp),expected!='failed',**env)
+            self.assertEqual(result.splitlines(),['entry_stop='+expected])
+            actions=Path(tmp)/'actions'
+            self.assertEqual(actions.read_text().splitlines() if actions.exists() else [],
+                             ['force-stop --user 0 com.vivo.gamecube'] if expected in ('stopped','failed') else [])
+
+    def test_entry_stops_only_live_primary_cube_once(self):
+        for suffix in ('',':daemon',':assistantui',':other'):
+            self.check_entry('stopped',SUFFIX=suffix)
+        self.check_entry('stopped',CHANGE='system:gamecube_frame_interpolation',VALUE='0:-1:0:0:0')
+        self.check_entry('stopped',CHANGE='system:gamecube_frame_interpolation_for_sr',VALUE='0:3:16864:0:0')
+        self.check_entry('stopped',CHANGE='secure:gamecube_super_resolution',VALUE='0:0')
+        self.check_entry('stopped',MOCK_FAIL='delayed')
+        self.check_entry('idle',MOCK_FAIL='idle')
+
+    def test_entry_preserves_sessions(self):
+        for key,value in [('system:is_game_mode','1'),('secure:is_game_mode','1'),
+                          ('system:current_game_package','app.game'),('secure:current_game_package','app.game'),
+                          ('system:gamecube_frame_interpolation','1:9:100:60:120'),
+                          ('system:gamecube_frame_interpolation','{"open":1,"pid":100,"frames":[]}'),
+                          ('system:gamecube_frame_interpolation_for_sr','1:3:100:36:72'),
+                          ('secure:gamecube_frame_interpolation_for_xpq','1:3:100:36:72'),
+                          ('secure:gamecube_super_resolution','2:100'),('global:vsr_value_from_gamecube','1'),
+                          ('system:nova_memc_status','1'),('system:nova_sr_status','1'),
+                          ('system:vivo_sr_status','1'),('system:gamecube_memc_effective','60')]:
+            with self.subTest(key=key,value=value):self.check_entry('skipped',CHANGE=key,VALUE=value)
+        self.check_entry('skipped',USER_MOCK='666')
+
+    def test_entry_ambiguous_and_racy_state(self):
+        for fail in ('truncated','malformed','ps','user','dumpsys','last_user','new_pid'):
+            with self.subTest(fail=fail):self.check_entry('unknown',MOCK_FAIL=fail)
+        for key,value in [('system:nova_memc_status','null'),('system:nova_sr_status',''),
+                          ('system:gamecube_frame_interpolation','null'),('system:gamecube_frame_interpolation','0:-1:abc:0:0'),
+                          ('system:gamecube_frame_interpolation_for_sr','0:9:42:60:120'),
+                          ('secure:is_game_mode','null'),('secure:current_game_package','null'),('system:is_game_mode','0\n1')]:
+            with self.subTest(key=key):self.check_entry('unknown',CHANGE=key,VALUE=value)
+        self.check_entry('unknown',MOCK_FAIL='read',CHANGE='system:current_game_package',VALUE='')
+        self.check_entry('unknown',MOCK_FAIL='silent',CHANGE='secure:current_game_package')
+        self.check_entry('skipped',CHANGE='secure:is_game_mode',VALUE='1',RACE='1')
+        self.check_entry('unknown',CHANGE='system:gamecube_frame_interpolation',VALUE='0:-1:0:0:0',RACE='1')
+        for env in ({'MODEL':'PD2266'},{'MODEL':'PD2545'},{'ROM_MOCK':'other'},{'WATCH_MOCK':''},{'IC_MOCK':'unknown'}):
+            with self.subTest(env=env):self.check_entry('unknown',**env)
+
+    def test_entry_stop_failure_is_not_success(self):
+        for fail in ('force','survived','respawn','after'):
+            with self.subTest(fail=fail):self.check_entry('failed',MOCK_FAIL=fail)
+
+    def test_status_and_refresh_never_force_stop(self):
+        src=script('bin/vivo-memc.sh').replace('MODDIR=${0%/*}; MODDIR=${MODDIR%/bin}', 'MODDIR=.')
+        mock=self.prelude+ENTRY_MOCK+r'''
+sh(){ echo gw_observer=yes; }
+pidof(){ return 1; }
+cat(){ return 1; }
+'''
+        for _ in range(2):
+            result=shell(mock+'\nset -- status\n'+src,self.root)
+            self.assertIn('compat=matched',result)
+            self.assertNotIn('entry_stop=',result)
+            self.assertFalse((self.root/'actions').exists())
+        result=shell(mock+'\nset -- entry-status\n'+src,self.root)
+        self.assertEqual([s for s in result.splitlines() if s.startswith('entry_stop=')],['entry_stop=stopped'])
+        self.assertIn('profile=xfold3pro',result)
+        self.assertEqual((self.root/'actions').read_text().splitlines(),['force-stop --user 0 com.vivo.gamecube'])
+        result=shell(mock+'\nset -- status\n'+src,self.root)
+        self.assertNotIn('entry_stop=',result)
+        self.assertEqual(len((self.root/'actions').read_text().splitlines()),1)
+        (self.root/'actions').rename(self.root/'first-stop')
+        result=shell(mock+'\nset -- entry-status\n'+src,self.root,MOCK_FAIL='force')
+        self.assertIn('entry_stop=failed',result.splitlines())
+        self.assertIn('profile=xfold3pro',result.splitlines())
+        self.assertEqual((self.root/'actions').read_text().splitlines(),['force-stop --user 0 com.vivo.gamecube'])
+
     def test_restart_gc_only_force_stops(self):
         run=self.prelude+'\nam(){ echo "$*" >> actions; return "$RC"; }\nset -- restart-gc\n'+script('bin/vivo-memc.sh').replace('MODDIR=${0%/*}; MODDIR=${MODDIR%/bin}', 'MODDIR=.')
         shell(run,self.root,MODEL='PD2337',RC='0')
@@ -87,6 +260,16 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
         for path in ('service.sh','hotinstall.sh','bin/delay.sh','bin/apply.sh','bin/vivo-memc.sh'):
             self.assertNotRegex(script(path),r'ActivationToast|restart_delay|activation_pending|framework\.restart\.pending|set-delay')
         self.assertNotRegex(script('bin/vivo-memc.sh'),r'gw-(on|off)')
+
+    def test_internal_frame_repair_kept_without_manual_webui_entry(self):
+        # Loading and importing already perform the repair. Refresh remains read-only.
+        self.assertIn('"$MODDIR/bin/vivo-memc.sh" sync-frame', script('bin/apply.sh'))
+        self.assertIn('db_commit', script('profiles/pd2337-db.sh'))
+        self.assertIn('sync-frame)', script('bin/vivo-memc.sh'))
+        html = (MODULE/'webroot/index.html').read_text('utf8')
+        js = (MODULE/'webroot/app.js').read_text('utf8')
+        self.assertNotRegex(html+js, r'btnSync|syncArea|syncHint|同步名单')
+        self.assertNotIn("runRaw('sync-frame')", js)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -102,11 +102,23 @@ db_cli(){ sqlite3 -batch -bail -cmd '.timeout 4000' "$@"; }
         for fn in ['boost_frame','boost_frame_v3_60_120','optimize_power','optimize_power_v3_60_30_60','screen_light_effect']:
             query(self.main, "INSERT INTO game_dimen VALUES(NULL,?,'white',?,'Camera','#',0,9,0,-1)", (fn,pkg))
 
-    def test_legacy_camera_repair_and_factory_isolation(self):
+    def test_legacy_camera_exclusion_and_factory_isolation(self):
         self.create(); self.seed(CAM); self.seed('com.factory.game')
         query(self.main, "INSERT INTO game_dimen VALUES(NULL,'super_resolution','white',?,'Camera','#',0,9,0,-1)",(CAM,))
-        self.assertIn('count=1', self.backend('sync'))
-        self.assertEqual(query(self.fi, 'SELECT pkg_name,game_index,' + ','.join(COLS) + ' FROM frame_inter_support_game'), [(CAM,9,0,0,0)])
+        self.assertIn('count=0', self.backend('sync'))
+        self.assertEqual(query(self.fi,'SELECT * FROM frame_inter_support_game'), [])
+        self.assertFalse((self.dir/'state/imports'/CAM).exists())
+        # Even an explicitly selected, verified camera cannot claim historical rows.
+        self.backend('add',CAM,ok=False,extra='V3_CHECKED_PKG='+CAM+'; V3_INSTANCE='+'a'*64)
+        self.assertFalse((self.dir/'state/imports'/CAM).exists())
+        self.backend('remove',CAM,ok=False)
+        self.assertEqual(query(self.main,'SELECT count(*) FROM game_dimen'),[(11,)])
+        # A pre-v3 import marker permits explicit removal, never silent recreation.
+        (self.dir/'state/imports'/CAM).touch()
+        for action in [('add',CAM),('set-label',CAM,'New'),('set-mode',CAM,'30-60'),('set-flag',CAM,'power','off')]:
+            self.backend(*action,ok=False)
+        self.assertEqual((self.dir/'state/imports'/CAM).read_bytes(),b'')
+        self.assertIn('count=0', self.backend('sync'))
         self.assertIn(CAM, self.backend('games'))
         self.assertNotIn('factory', self.backend('games'))
         self.backend('remove',CAM)
@@ -118,7 +130,7 @@ db_cli(){ sqlite3 -batch -bail -cmd '.timeout 4000' "$@"; }
         self.create(); self.backend('add',PROBE,"O'Brien")
         query(self.fi,"UPDATE frame_inter_support_game SET monster_frame_inter=88, active_process_name='kept'")
         self.backend('add',PROBE,'Test'); self.backend('sync')
-        self.assertEqual(query(self.main,'SELECT count(*) FROM game_dimen'),[(5,)])
+        self.assertEqual(query(self.main,'SELECT count(*) FROM game_dimen'),[(4,)])
         self.assertEqual(query(self.fi,'SELECT game_id,label,monster_frame_inter,active_process_name FROM frame_inter_support_game'),[(1,"O'Brien",88,'kept')])
 
     def test_legacy(self):
@@ -190,7 +202,11 @@ dumpsys(){ echo "    versionCode=$VC minSdk=29"; }
         self.backend('cleanup',PROBE)
         self.backend('add',PROBE,'Test'); self.assertIn('managed',self.backend('games'))
         self.backend('cleanup',CAM,ok=False)
-        self.assertEqual(query(self.fi,'SELECT count(*) FROM frame_inter_support_game'),[(2,)])
+        # Only the explicitly re-imported app may have a specialist row. Retain
+        # the five historical dimension rows without silently enrolling Camera.
+        self.assertEqual(query(self.fi,'SELECT pkg_name FROM frame_inter_support_game'),[(PROBE,)])
+        self.assertEqual(query(self.main,'SELECT count(*) FROM game_dimen WHERE pkg_name=?',(CAM,)),[(5,)])
+        self.assertFalse((self.dir/'state/imports'/CAM).exists())
 
     def test_prune_bad_inventory_or_backup(self):
         self.create(); self.seed('com.factory.game')

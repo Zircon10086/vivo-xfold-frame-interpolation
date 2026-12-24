@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 旧入口保留；使用 v2 测试替身，避免直接执行面向设备的脚本。
+# 旧入口保留；使用测试替身，避免直接执行面向设备的脚本。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 py=python3

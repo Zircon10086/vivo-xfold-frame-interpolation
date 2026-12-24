@@ -3,6 +3,26 @@
 sql_label() { printf '%s' "$1" | tr '\t\r\n' '   ' | sed "s/'/''/g"; }
 fi_filter="type='white' AND (function IN ('boost_frame','optimize_power') OR function GLOB 'boost_frame_v3_[0-9]*' OR function GLOB 'optimize_power_v3_[0-9]*')"
 
+# 接管同时写入 FI 和 SR；中断时不得再用旧登记同步或清理该包。
+# 必须在持有 db.lock 时调用。单包写入只检查该包；全量操作检查所有未决项。
+takeover_clear() {
+    _tc_dir=$STATE_DIR/sr/.pending
+    [ ! -L "$STATE_DIR/sr" ] && [ ! -L "$_tc_dir" ] || die '待决目录异常，已停止写入'
+    [ -e "$_tc_dir" ] || return 0
+    [ -d "$_tc_dir" ] && [ -r "$_tc_dir" ] || die '待决目录不可读，已停止写入'
+    if [ -n "${1:-}" ]; then set -- "$_tc_dir/$1"; else set -- "$_tc_dir"/*; fi
+    for _tc_f in "$@"; do
+        [ ! -L "$_tc_f" ] || die '待决记录异常，已停止写入'
+        [ -e "$_tc_f" ] || continue
+        [ -f "$_tc_f" ] && IFS= read -r _tc_info < "$_tc_f" || die '待决记录不可读，已停止写入'
+        case "$_tc_info" in
+            'action=on '*|'action=off '*) : ;;
+            *) die '存在未完成的配置接管或未知记录，请核对备份，未继续写入' ;;
+        esac
+    done
+    return 0
+}
+
 prepare_list() {
     db_ready || die '游戏魔盒数据库尚未就绪，请先打开游戏魔盒的插帧页面'
     attach=''; fi_rows=''; fi_delete=''; fi_check=''
@@ -29,7 +49,7 @@ prepare_list() {
 
 list_games() {
     prepare_list ro
-    _installed=$(installed) || die '无法读取已安装应用'
+    if [ "$#" -eq 1 ]; then _installed=$1; else _installed=$(installed) || die '无法读取已安装应用'; fi
     [ -n "$_installed" ] || die '安装列表为空'
     _rows=$(read_db "$DB" "$attach
       SELECT pkg_name || char(9) || replace(replace(replace(coalesce(max(label),pkg_name),char(9),' '),char(10),' '),char(13),' ') || char(9) ||
@@ -48,6 +68,7 @@ backup_one() {
 
 clean_presets() {
     lock_db
+    [ "$PROFILE" != xfold3pro ] || takeover_clear "$1"
     prepare_list rw
     if [ -n "$1" ]; then
         check_pkg "$1"
@@ -59,6 +80,9 @@ clean_presets() {
         keep_sql=$(printf '%s\n' "$apps" | awk -v q="'" '/^[A-Za-z0-9_.]+$/ {print "INSERT OR IGNORE INTO keep VALUES(" q $0 q ");"}') || die '无法解析安装列表'
         [ -n "$keep_sql" ] || die '安装列表异常'
         where_pkg='pkg_name NOT IN (SELECT pkg FROM keep)'
+    fi
+    if [ "$PROFILE" = xfold3pro ]; then
+        where_pkg="($where_pkg) AND pkg_name!='com.android.camera'"
     fi
     backup="$STATE_DIR/backups/$(date +%Y%m%d-%H%M%S)-$$"
     mkdir -p "$STATE_DIR/backups" && mkdir "$backup" || die '无法建立备份目录'
@@ -88,7 +112,11 @@ reset_gc() {
     lock_db
     result=$(pm clear --user 0 "$GC" 2>&1) || die "游戏魔盒清空失败：$result"
     [ "$result" = Success ] || die "未确认清空成功：$result"
-    # 旧导入标记另存，不再据此接管新建的厂商记录。
-    mv "$STATE_DIR/imports" "$STATE_DIR/imports-before-reset-$(date +%s)-$$" || die '魔盒已清空，旧导入登记归档失败'
+    # 魔盒已按用户的二次确认重置。隔离三类旧收据，不能凭旧 ID 接管新数据。
+    _reset_suffix=$(date +%s)-$$
+    for _kind in imports frame sr members; do
+        [ -d "$STATE_DIR/$_kind" ] || continue
+        mv "$STATE_DIR/$_kind" "$STATE_DIR/$_kind-before-reset-$_reset_suffix" || die '魔盒已清空，旧登记归档失败'
+    done
     echo '已清空主用户的游戏魔盒数据。请重新打开游戏魔盒初始化。'
 }

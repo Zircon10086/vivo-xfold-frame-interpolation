@@ -6,13 +6,18 @@ command -v abort >/dev/null 2>&1 || abort() { echo "! $1" >&2; exit 1; }
 . "$MODPATH/profiles/device.sh"
 select_device || abort "仅支持 PD2266、PD2337 和 PD2545/V2545A；当前型号：${DEVICE_CODE:-未知}。"
 compat_status
-_info="v2.0.0 profile=$PROFILE model=$DEVICE_CODE ROM=${ROM:-unknown} SDK=${SDK:-unknown} GC=${GC_VER:-unknown} GW=${GW_VER:-unknown} compat=$COMPAT"
-_warning='系统或游戏魔盒、GameWatch 版本可能不兼容。安装不保证实际插帧，未知配置不会被强行替换。'
+_info="v3.0.0 profile=$PROFILE model=$DEVICE_CODE ROM=${ROM:-unknown} SDK=${SDK:-unknown} GC=${GC_VER:-unknown} GW=${GW_VER:-unknown} compat=$COMPAT"
+_risk='安装不保证实际插帧，未知配置不会被强行替换。'
 _restart_note='设备可能会软重启以激活插帧模块，当前应用可能中断，请先保存工作。延迟固定为 4 秒；已有完整声明时跳过软重启。'
 ui_print "$DISPLAY_NAME · $_info"
+if [ "$COMPAT" = matched ]; then
+    ui_print "$COMPAT_NOTE"
+else
+    ui_print "! $COMPAT_NOTE"
+fi
 ui_print "! $_restart_note"
-ui_print "! $_warning"
-printf '%s install %s WARN: %s %s\n' "$(date '+%m-%d %H:%M:%S')" "$_info" "$_restart_note" "$_warning" >> "$LOG" || ui_print '! 无法写入模块日志'
+ui_print "! $_risk"
+printf '%s install %s %s WARN: %s %s\n' "$(date '+%m-%d %H:%M:%S')" "$_info" "$COMPAT_NOTE" "$_restart_note" "$_risk" >> "$LOG" || ui_print '! 无法写入模块日志'
 [ -s "$MODPATH/bin/gw-config.dex" ] && [ -s "$MODPATH/bin/gw-config.sh" ] || abort '缺少 GameWatch 适配器。'
 chmod 444 "$MODPATH/bin/gw-config.dex" || abort '无法设置生成器权限。'
 if [ "$PROFILE" = xfold2 ]; then
@@ -22,6 +27,12 @@ if [ "$PROFILE" = xfold2 ]; then
     ui_print '沿用单库档位。原厂已有适配时不重复注入。'
 else
     [ -s "$MODPATH/profiles/pd2337-db.sh" ] || abort '缺少双库后端。'
+    if [ "$PROFILE" = xfold3pro ]; then
+        for _part in v3-apps v3-member v3-sr v3-takeover; do
+            [ -s "$MODPATH/bin/$_part.sh" ] || abort "缺少组件：$_part"
+        done
+        ui_print '逐应用配置默认跟随原厂温控；加入魔盒和普通超分资格均需在游戏内复核。'
+    fi
     ui_print '使用双库适配。不会自动开启单个应用的插帧档位。'
     [ "$PROFILE" != xfold6 ] || ui_print '! X Fold6 未经真机验证，显示 IC 未识别时保留原配置。'
 fi

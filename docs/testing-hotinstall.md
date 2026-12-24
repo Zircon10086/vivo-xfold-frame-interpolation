@@ -1,26 +1,20 @@
 # 热安装与 late-load 检查
 
-保存工作并退出游戏，在管理器中安装[正式 ZIP](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/latest)。检查该次安装的时间和版本，不要把上次开机的日志当成本次结果。
+保存工作并退出游戏，在管理器中安装[正式 ZIP](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/latest)。核对本次安装的版本为 v3.0.0（版本码 29）。
 
 ## 判定路径
 
 | 观察 | 含义 |
 |---|---|
-| 安装日志显示已请求热安装 | 管理器支持该请求；再查是否真正出现 `hotinstall start`。 |
-| `service.sh start` | 常规启动或 late-load，等系统启动完成后 4 秒检查。 |
-| `declaration=ready; skip bind, HAL and zygote` | 已有声明，预期不会重启框架。名单和 GameWatch 可继续处理。 |
-| `declaration=added`、`zygote scheduled in 4s` | 热装补齐声明后安排了软重启。若 framework 已变或挂载失效，会跳过。 |
-| `verified ro,nosuid,nodev` 或 `native` | 分别表示配置挂载通过检查或使用原厂路由，仍需验证 GameWatch 监听和游戏。 |
+| 管理器显示已请求热安装 | 仅表示模块发出了请求。若管理器未立即加载，按管理器提示操作。 |
+| 常规启动或 late-load | 系统启动完成后再等 4 秒检查声明。 |
+| 加载前已有完整声明 | 不重复挂载或重启框架。名单和 GameWatch 可继续处理。 |
+| 热安装补齐了缺失的声明 | 配置准备完成后安排 4 秒延迟软重启。若框架已重启或挂载失效，会跳过。 |
 
-## 只读核对
+## 安装后核对
 
-在管理器中检查版本与 WebUI；如有已授权的设备终端，也可查看以下信息：
+1. 在游戏魔盒中进入「超级帧率」完成初始化。回到 WebUI 核对声明、监听及应用名单。GameWatch 刚重载时可能还未注册监听，稍后刷新再看。
+2. 匹配的 PD2337 主用户进入 WebUI 时，若已知版本和显示芯片匹配、确认空闲，模块会尝试停止游戏助手一次。**停止助手不是软重启 Android**，手动刷新不触发停止。
+3. 重新进入游戏，从「游戏插帧」选档，核对请求与画面。接管过的游戏请保持侧栏刷新率原设置，不要切换「低 / 智能 / 高」，否则可能严重卡顿。
 
-```sh
-mod=/data/adb/modules/vivo-xfold-frame-interpolation
-grep -E '^(version|versionCode)=' "$mod/module.prop"
-sh "$mod/bin/vivo-memc.sh" status
-tail -n 40 /data/local/tmp/vivo-xfold-fi.log
-```
-
-在前台游戏切换档位，核对请求 PID 与画面。GameWatch 刚重载时 `gw_observer=no` 可能只是初始化未完成。使用临时 KernelSU 的设备要区分 Android 框架重载和整机重启；后者可能丢失临时 root。无需主动移除声明、重置魔盒或强制重启来证明模块有效。
+使用临时 KernelSU 的设备要区分 Android 框架重载和整机重启；后者可能丢失临时 root。无需主动移除声明、重置魔盒或强制重启来证明模块有效。

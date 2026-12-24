@@ -43,7 +43,7 @@ sync_later() {
             fi
             sleep 3
         done
-        log 'gw_auto=pending; GameWatch not ready, retry from WebUI'
+        log 'gw_auto=pending; GameWatch not ready, check again on the next module load'
     ) </dev/null >>"$LOG" 2>&1 &
     [ "$PROFILE" != xfold2 ] || return 0
     (
@@ -55,7 +55,7 @@ sync_later() {
             fi
             sleep "$wait_seconds"
         done
-        log 'frame_sync=pending; open GameCube then sync in WebUI'
+        log 'frame_sync=pending; initialize GameCube and retry on the next module load'
     ) </dev/null >>"$LOG" 2>&1 &
 }
 

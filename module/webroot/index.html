@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>插帧管理器</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -21,13 +22,14 @@
       <div class="kv"><span>能力</span><b id="stMemc">-</b></div>
       <div class="kv"><span>声明</span><b id="stIni">-</b></div>
       <div class="kv"><span>请求值</span><b id="stReq">-</b></div>
-      <div class="kv"><span>生效值</span><b id="stEff">-</b></div>
-      <div class="kv" id="syncArea" hidden><span>插帧表</span><b id="stFrame">-</b></div>
+      <div class="kv" id="legacyFeedback"><span>旧版反馈</span><b id="stEff">-</b></div>
+      <div class="kv" id="frameArea" hidden><span>插帧表</span><b id="stFrame">-</b></div>
       <div class="kv" id="observerArea" hidden><span>监听</span><b id="stObserver">-</b></div>
+      <div class="kv" id="srPathArea" hidden><span>超分路径</span><b id="stSrPath">-</b></div>
+      <div class="kv" id="novaArea" hidden><span>系统反馈</span><b id="stNova">-</b></div>
     </div>
     <p class="hint"><span id="compat"></span> · GameCube <span id="stGc">-</span><span id="gwTitle" hidden> · GameWatch </span><span id="stVersion" hidden>-</span></p>
     <div class="row gap">
-      <button class="btn btn-sm" id="btnSync" hidden disabled>同步名单</button>
       <button class="btn btn-sm" id="btnRestartGc" disabled>重启游戏助手</button>
       <button class="btn btn-sm" id="btnReapply" disabled>重新应用能力</button>
       <button class="btn btn-sm" id="btnRefresh">刷新</button>
@@ -37,23 +39,22 @@
   <button type="button" class="card import-card" id="importCard" disabled>
     <span class="import-main">
       <span class="import-title">导入应用</span>
-      <span class="import-sub">从已安装应用里挑，系统应用可在面板里打开</span>
+      <span class="import-sub">选择已安装的应用，可同时加入游戏魔盒</span>
     </span>
-    <span class="import-arrow">＋</span>
+    <span class="import-arrow" aria-hidden="true">＋</span>
   </button>
   <section class="card">
     <div class="card-title">管理当前应用 <span id="gameCount" class="count">0</span></div>
     <div id="gameList" class="list" aria-live="polite"><div class="empty">加载中…</div></div>
-    <p class="hint">导入后请在游戏魔盒内添加应用，到游戏侧栏 → 游戏工具 → 游戏插帧选择档位。移除插帧配置不会移除游戏魔盒成员。</p>
-    <p class="hint" id="syncHint" hidden></p>
+    <p class="hint">在游戏侧栏的「游戏工具」中选择插帧或超分档位。若没有侧栏，请先确认应用已加入游戏魔盒。</p>
   </section>
   <section class="card">
     <div class="card-title">说明</div>
     <ul class="notes">
-      <li><b>三个档位</b>：原始帧率（关闭）/ 提升帧率（60→120）/ 优化功耗（30→60）。是否开启由你选择。</li>
-      <li>MEMC 节点和系统反馈不代表实测帧率。游戏助手进程：<span id="stPid">-</span>。</li>
-      <li>GameWatch 自动适配。是否开启插帧，由你在游戏侧栏选择。</li>
-      <li>名单未更新时，可点「重启游戏助手」，再进入游戏。系统应用不一定支持游戏侧栏。</li>
+      <li><b>默认档位</b>：提升帧率 60→120，优化功耗 30→60。卡片显示配置，不代表功能正在运行。</li>
+      <li>GameWatch 自动适配。MEMC 节点和系统反馈不代表实测帧率。游戏魔盒进程：<span id="stPid">-</span>。</li>
+      <li>进入管理器时，若设备空闲，只尝试停止游戏助手一次；游戏中会跳过。手动刷新不会停止助手。</li>
+      <li>配置未更新时，可在离开游戏后点「重启游戏助手」，再进入游戏核对。系统应用不一定支持游戏侧栏。</li>
     </ul>
     <button class="btn btn-sm btn-danger-ghost" id="btnPrune" disabled>清理未安装的预置游戏</button>
     <button class="btn btn-sm btn-danger-ghost" id="btnResetGc" disabled>恢复游戏魔盒初始设置</button>
@@ -70,9 +71,75 @@
   </header>
   <div class="sheet-search">
     <input id="search" class="input" type="search" aria-label="搜索应用名或包名" placeholder="搜索应用名或包名" autocomplete="off">
-    <label class="toggle-row"><input id="showSystem" type="checkbox">显示系统应用</label>
+    <div class="import-toggles">
+      <label class="toggle-row"><input id="showSystem" type="checkbox">显示系统应用</label>
+      <label class="toggle-row" id="joinRow" hidden><input id="joinMember" type="checkbox" checked>同时加入游戏魔盒</label>
+    </div>
+    <p class="hint" id="linkPolicy">因系统应用限制，加入游戏魔盒后可能无法使用侧栏；不推荐导入系统相机，可能导致照片质量下降</p>
   </div>
   <div id="candidateList" class="list sheet-list"></div>
+</section>
+<section id="detailSheet" class="sheet detail-sheet" role="dialog" aria-modal="true" aria-labelledby="detailTitle" hidden>
+  <header class="sheet-bar">
+    <button class="btn btn-sm" id="detailClose">关闭</button>
+    <div class="sheet-title" id="detailTitle">应用配置</div>
+    <span class="sheet-count" id="detailCount"></span>
+  </header>
+  <div id="saveState" class="save-state" role="status" aria-live="polite" aria-atomic="true">更改后自动保存</div>
+  <div class="detail-scroll">
+    <div class="detail-head">
+      <div class="detail-name" id="detailName"></div>
+      <div class="detail-pkg" id="detailPkg"></div>
+    </div>
+    <div id="takeoverArea" class="detail-block takeover" hidden>
+      <p class="hint">接管后将使用模块配置。请先核对应用和要移除的原厂配置。</p>
+      <button type="button" class="btn btn-primary" id="takeoverBtn" hidden>移除原厂配置并启用模块配置</button>
+    </div>
+    <div id="detailFI" class="detail-block">
+      <div class="feature-head">
+        <span class="feature-title">提升帧率</span>
+        <button type="button" role="switch" id="fiBtn" class="feature-switch" aria-label="游戏插帧" aria-controls="fiOptions" aria-checked="false" disabled>已关闭</button>
+      </div>
+      <p class="hint reason" id="fiReason" hidden></p>
+      <div class="feature-options" id="fiOptions" hidden>
+        <div class="detail-label">插帧档位</div>
+        <div class="seg seg-wrap" id="boostGroup" role="group" aria-label="插帧档位">
+          <button type="button" class="seg-item" id="boost60120"><span class="seg-main">60→120</span><span class="seg-sub">预设</span></button>
+          <button type="button" class="seg-item" id="boost3060"><span class="seg-main">30→60</span><span class="seg-sub">预设</span></button>
+          <button type="button" class="seg-item" id="boostPowerOnly"><span class="seg-main">仅节能</span><span class="seg-sub">优化功耗</span></button>
+          <button type="button" class="seg-item seg-exp" id="boost30120"><span class="seg-main">30→120</span><span class="seg-sub">实验</span></button>
+          <button type="button" class="seg-item seg-exp" id="boost40120"><span class="seg-main">40→120</span><span class="seg-sub">实验</span></button>
+          <button type="button" class="seg-item seg-exp" id="boost4590"><span class="seg-main">45→90</span><span class="seg-sub">实验·仅外屏</span></button>
+        </div>
+        <p class="hint">实验档位取决于游戏和屏幕支持，实际效果请在游戏内确认。</p>
+        <button type="button" class="btn btn-sm" id="powerBtn">节能</button>
+        <p class="hint">节能采用 30→60。选择「仅节能」会保留优化功耗，不提供提升档位。</p>
+        <div class="detail-label">温控策略</div>
+        <div class="seg" id="thermalGroup" role="group" aria-label="温控策略">
+          <button type="button" class="seg-item" id="thermalStock"><span class="seg-main">原厂策略</span></button>
+          <button type="button" class="seg-item" id="thermalRelaxed"><span class="seg-main">适当放宽</span><span class="seg-sub">50 / 45°C</span></button>
+          <button type="button" class="seg-item" id="thermalCustom"><span class="seg-main">自定义</span></button>
+        </div>
+        <p class="hint" id="thermalHint">仅调整游戏魔盒暂停和恢复插帧的温度，不修改整机功耗、系统降频或芯片温度墙。</p>
+        <div class="custom-row" id="customRow" hidden>
+          <label class="temp-field">暂停温度（°C）<input id="hotInput" class="input temp-input" aria-describedby="customHint" type="number" inputmode="numeric" min="38" max="50" step="1" placeholder="38–50"></label>
+          <label class="temp-field">恢复温度（°C）<input id="coolInput" class="input temp-input" aria-describedby="customHint" type="number" inputmode="numeric" min="33" max="48" step="1" placeholder="33–48"></label>
+        </div>
+        <p class="hint" id="customHint">暂停温度为 38–50°C，恢复温度为 33–48°C，恢复至少低 2°C。请输入整数。</p>
+      </div>
+    </div>
+    <div id="detailExtra" class="detail-block">
+      <div class="feature-head">
+        <span class="feature-title">超级分辨率</span>
+        <button type="button" role="switch" id="srBtn" class="feature-switch" aria-label="超级分辨率" aria-controls="srOptions" aria-checked="false" disabled>已关闭</button>
+      </div>
+      <p class="hint reason" id="srReason" hidden></p>
+      <div class="feature-options" id="srOptions" hidden>
+        <p class="hint" id="srNote"></p>
+        <p class="hint combo-note" id="comboQualityNote">若原始分辨率较高，开启超分可能导致清晰度下降。</p>
+      </div>
+    </div>
+  </div>
 </section>
 <div id="toast" class="toast" role="status" hidden></div>
 <div id="mask" class="mask" hidden>
@@ -85,6 +152,7 @@
     </div>
   </div>
 </div>
+<script src="motion.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
