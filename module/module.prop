@@ -1,7 +1,7 @@
 id=vivo-xfold-frame-interpolation
 name=vivo X Fold 游戏插帧
-version=v3.0.0
-versionCode=29
+version=v3.0.1
+versionCode=30
 author=ZiRCON
 description=X Fold2 / X Fold3 Pro / X Fold6（实验）。匹配的 Fold3 Pro 支持逐应用插帧档位与温控、普通超分资格和游戏魔盒名单联动。实际效果请在游戏内确认。
 updateJson=https://modules.kernelsu.org/api/v1/modules/vivo-xfold-frame-interpolation/update.json

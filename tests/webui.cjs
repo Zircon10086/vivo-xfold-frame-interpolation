@@ -201,6 +201,14 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
   const open = ({n},pkg='app.test')=>btn(rowOf(n,pkg).children[2],'配置').onclick();
   const actions = x=>x.calls.filter(cmd=>/^(configure|sr|takeover|member) /.test(cmd));
   const changed = async (x,ms=180)=>{assert.equal(x.fire(ms),1);await flush();};
+  {
+    const x=await start({...v3status,compat:'untested',gc_version:'1500802',gw_version:'250009'},v3line(),{inline:true});
+    assert.equal(x.n.compat.textContent,'逐应用配置');assert.equal(x.n.stGc.textContent,'1500802');
+    assert.equal(x.n.stVersion.textContent,'250009');assert(!x.n.joinRow.hidden);open(x);
+    x.n.boost40120.onclick();await changed(x);x.n.srBtn.onclick();await changed(x);
+    assert.deepEqual(actions(x),['configure app.test 40-120 on stock - - on','sr app.test on']);
+    assert.equal(x.n.saveState.dataset.state,'saved');assert(x.n.mask.hidden);
+  }
   for (const [flag,pattern] of [['stopped',/助手已停止/],['skipped',/已跳过/],['unknown',/无法确认/],['idle',/无需停止/],['failed',/未能确认/]]) {
     const x=await start(v3status,v3line(),{entryStop:flag});assert.match(x.n.toast.textContent,pattern);
     open(x);x.events.popstate();await x.n.btnRefresh.onclick();

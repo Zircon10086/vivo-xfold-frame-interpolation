@@ -5,16 +5,16 @@
 ## 安装前
 
 - 保存正在编辑的内容，退出游戏和相机。**若缺少游戏插帧能力声明，激活时可能软重启 Android 框架，所有前台应用都会中断。**
-- 从 [Releases](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/latest) 选择 `vivo-xfold-frame-interpolation-29-v3.0.0.zip`，版本码 **29**。GitHub 自动生成的源码包不是模块安装包。
-- 从 v2.0.0 升级时，相同模块 ID 可直接覆盖，不需要卸载、清库或接管原厂游戏。请先自行备份重要设置，阅读[本版变更及已知问题](releases/v3.0.0.md)。
+- 从 [Releases](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/latest) 选择 `vivo-xfold-frame-interpolation-30-v3.0.1.zip`，版本码 **30**。GitHub 自动生成的源码包不是模块安装包。
+- 从 v2.0.0 或 v3.0.0 升级时，相同模块 ID 可直接覆盖，不需要卸载、清库或接管原厂游戏。请先自行备份重要设置，阅读[本版变更及已知问题](releases/v3.0.1.md)。
 
 ## 用管理器安装
 
 1. 打开 KernelSU 管理器 → 模块 → 从本地安装，选择下载的 ZIP。安装日志会显示机型、系统与组件版本、兼容性提示和可能软重启的提醒。
 2. 若管理器支持热安装，模块会请求执行 `hotinstall.sh`；否则在下次 KernelSU 加载时生效。使用临时 root 的设备整机重启后可能需要重新加载 KernelSU。
-3. 核对管理器显示的版本。打开游戏魔盒 → 超级帧率，等待初始化。返回管理器的模块卡片，打开 WebUI，先核对原有名单，再按[使用指南](usage.md)导入或配置。只有匹配的 PD2337 开放逐应用配置。
+3. 核对管理器显示的版本。打开游戏魔盒 → 超级帧率，等待初始化。返回管理器的模块卡片，打开 WebUI，先核对原有名单，再按[使用指南](usage.md)导入或配置。只有匹配的 PD2337 开放逐应用配置。游戏魔盒或 GameWatch 版本不同不需要降级，先核对[兼容条件](compatibility.md)。
 
-v3.0.0 在模块的 `updateJson` 字段中使用 [KernelSU Modules 托管更新地址](https://modules.kernelsu.org/api/v1/modules/vivo-xfold-frame-interpolation/update.json)。支持该字段的管理器可据此检查后续更新，无需手填地址。商店尚未同步时，以对应版本 Release 的安装包为准。
+v3.0.1 在模块的 `updateJson` 字段中继续使用 [KernelSU Modules 托管更新地址](https://modules.kernelsu.org/api/v1/modules/vivo-xfold-frame-interpolation/update.json)。支持该字段的管理器可据此检查后续更新，无需手填地址。商店尚未同步时，以对应版本 Release 的安装包为准。
 
 ### 4 秒具体指什么？
 

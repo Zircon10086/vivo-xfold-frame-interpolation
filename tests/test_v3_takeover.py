@@ -109,6 +109,15 @@ class Takeover(unittest.TestCase):
         self.assertEqual((self.root/SR).read_bytes(),special)
         self.assertEqual(self.capture()['game_dimen'],[r for r in before['game_dimen'] if r[0] not in ids])
 
+    def test_new_apk_versions_preserve_confirmed_scope_and_backup(self):
+        self.seed();before=self.capture();env={'GC_CODE':'1500802','GW_CODE':'250009'}
+        self.assertIn('原厂超分状态已变化',self.run_cli('takeover',P,'--confirmed','off',ok=False,**env))
+        self.assertEqual(self.capture(),before)
+        out=self.run_cli('takeover',P,'--confirmed','vendor',**env)
+        self.assertIn('takeover=verified',out.splitlines())
+        self.assertEqual(self.capture(self.root/dict(x.split('=',1) for x in out.splitlines())['backup']),before)
+        self.assertEqual(self.t.games(**env)[P][9],'owned')
+
     def test_no_oem_sr_does_not_grant_sr(self):
         self.seed(sr=False)
         self.assertEqual(self.takeover(expected='off')[1],'off')

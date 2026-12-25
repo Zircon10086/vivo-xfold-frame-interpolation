@@ -91,7 +91,7 @@ case "$cmd" in
     games)
         if [ "$PROFILE" = xfold3pro ] && v3_compatible; then v3_games; else list_games; fi ;;
     configure|sr|member|takeover)
-        [ "$PROFILE" = xfold3pro ] && v3_compatible || die '此机型、用户或组件版本尚未适配逐应用配置'
+        [ "$PROFILE" = xfold3pro ] && v3_compatible || die '当前机型、用户、系统或显示通路不满足逐应用配置条件'
         check_pkg "${2:-}"
         case "$cmd:$#" in configure:7|configure:8|sr:3|member:3) : ;;
             takeover:4) [ "$3" = --confirmed ] || die '接管需要二次确认'

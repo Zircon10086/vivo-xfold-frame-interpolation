@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 唯一机型入口。系统及应用版本仅供诊断，不决定安装、能力声明或名单分派。
+# 唯一机型入口。组件版本号只用于诊断，不决定名单或配置功能。
 BB=/data/adb/ksu/bin/busybox
 GC=com.vivo.gamecube
 GW=com.vivo.gamewatch
@@ -56,6 +56,7 @@ compat_status() {
     GC_VER=$(version_code "$GC") || GC_VER=
     GW_VER=$(version_code "$GW") || GW_VER=
     COMPAT=untested
+    ENTRY_PLATFORM=0
     if [ "$PROFILE" != xfold3pro ]; then
         COMPAT_NOTE="此机型尚无已验证的版本组合：ROM=${ROM:-未知}，SDK=${SDK:-未知}，游戏魔盒=${GC_VER:-未知}，GameWatch=${GW_VER:-未知}。"
         return 0
@@ -63,10 +64,12 @@ compat_status() {
     COMPAT_NOTE=
     compat_check ROM "$ROM" PD2337B_A_17.3.9.2.W10.V000L1
     compat_check SDK "$SDK" 37
+    # 自动停止依赖已核对的系统状态键。应用升级不改变平台判定。
+    [ -n "$COMPAT_NOTE" ] || ENTRY_PLATFORM=1
     compat_check 游戏魔盒 "$GC_VER" 1500702
     compat_check GameWatch "$GW_VER" 250008
     if [ -n "$COMPAT_NOTE" ]; then
-        COMPAT_NOTE="版本组合未经验证：$COMPAT_NOTE"
+        COMPAT_NOTE="版本组合未经验证：${COMPAT_NOTE}可能出现兼容性问题。游戏魔盒和 GameWatch 版本号仅供诊断。"
     else
         COMPAT=matched
         COMPAT_NOTE='系统、SDK、游戏魔盒及 GameWatch 版本均匹配。'
@@ -129,10 +132,14 @@ entry_session() {
     return 0
 }
 
-# 仅首次 WebUI 入口显式调用。未验证机型/版本不推断其状态键含义；手动停止命令独立。
+# 首次进入时也记录安装后的组件变化。普通 status、刷新和每次保存不重复写日志。
 webui_entry_stop() {
     compat_status
-    [ "$PROFILE" = xfold3pro ] && [ "$COMPAT" = matched ] && _we_ic=$(getprop persist.vivo.displayic.ver) && \
+    if [ "$PROFILE" = xfold3pro ] && [ "$COMPAT" != matched ]; then
+        (printf '%s webui GC=%s GW=%s WARN: %s\n' "$(date '+%m-%d %H:%M:%S')" "${GC_VER:-unknown}" "${GW_VER:-unknown}" "$COMPAT_NOTE" >> "$LOG") 2>/dev/null || :
+    fi
+    # 版本值不同不是拦截条件；探测失败时不主动停止进程。
+    [ "$ENTRY_PLATFORM" = 1 ] && [ -n "$GC_VER" ] && [ -n "$GW_VER" ] && _we_ic=$(getprop persist.vivo.displayic.ver) && \
         [ "$_we_ic" = NT72327_IC3.0_V3.5 ] || { echo entry_stop=unknown; return 0; }
     for _we_pass in 1 2; do
         _we_user=$(am get-current-user 2>/dev/null) || { echo entry_stop=unknown; return 0; }

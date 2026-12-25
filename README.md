@@ -6,17 +6,17 @@
 
 为 vivo X Fold2 和 X Fold3 Pro 的游戏侧栏补充插帧选项。通过 KernelSU 模块管理应用名单，进入游戏后再选择原始帧率、提升帧率（默认 60 → 120）或优化功耗（30 → 60）。不需要 LSPosed，也不会强制开启所有应用的插帧。
 
-**[下载正式安装包](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/latest) · [v3.0.0 更新说明](docs/releases/v3.0.0.md) · [安装](docs/install.md) · [使用](docs/usage.md) · [常见问题](docs/faq.md)**
+**[下载正式安装包](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/latest) · [v3.0.1 更新说明](docs/releases/v3.0.1.md) · [安装](docs/install.md) · [使用](docs/usage.md) · [常见问题](docs/faq.md)**
 
 ## 兼容性
 
 | 机型 | 识别条件 | 验证情况 |
 |---|---|---|
-| X Fold3 Pro | PD2337 | **v3.0.0 RC6 已通过机主真机测试**。基于 OriginOS7 / 17.3.9.2 开发并测试。正式版新增的系统应用导入范围尚未实机验收。 |
+| X Fold3 Pro | PD2337 | v3.0.0 RC6 已在 OriginOS7 / 17.3.9.2 通过机主真机测试。v3.0.1 尚未实机验收。 |
 | X Fold2 | PD2266 | 沿用单库和专用 XML。OriginOS 6 旧版有真机记录；v3 未在这款手机上复测。 |
 | X Fold6 | PD2545 且型号为 V2545A | **实验性**。启动后还需通过显示芯片检查，尚无真机验证。 |
 
-其他机型不开放安装。系统和组件版本不同会收到兼容性提示，放行安装不代表适配一定成功。
+其他机型不开放安装。**v3.0.1 修复了游戏魔盒升级到 1500802 后「配置」入口消失的问题。** 游戏魔盒和 GameWatch 的 APK 版本差异只作提醒，不再单凭版本号关闭逐应用功能。游戏魔盒 1500802 和其他版本的 GameWatch 尚未实机验证。
 具体版本与识别规则见[兼容表](docs/compatibility.md)。
 
 ## 第一次使用
@@ -30,14 +30,14 @@
 
 ## v3 changelog
 
-从 v2.0.0 可直接覆盖升级。WebUI 根据折叠屏可用宽度切换单列、双列，并跟随管理器的明暗主题。支持 `updateJson` 的管理器可通过 [KernelSU Modules](https://modules.kernelsu.org/api/v1/modules/vivo-xfold-frame-interpolation/update.json) 检查后续更新。
+从 v2.0.0 或 v3.0.0 可直接覆盖升级。WebUI 根据折叠屏可用宽度切换单列、双列，并跟随管理器的明暗主题。支持 `updateJson` 的管理器可通过 [KernelSU Modules](https://modules.kernelsu.org/api/v1/modules/vivo-xfold-frame-interpolation/update.json) 检查后续更新。
 
 **以下功能仅限[匹配的 X Fold3 Pro（PD2337）](docs/compatibility.md)**：
 
 - 「提升帧率」是该应用的插帧总开关。关闭会同时暂停提升和节能，重开恢复原档位、节能选项和温控策略。只想省电可选「仅节能」。
 - 可选原厂、适当放宽或自定义插帧暂停与恢复温度，不改变整机温控。「超级分辨率」独立管理普通超分资格，画质档位仍在游戏侧栏选择。
 - 导入时可联动加入游戏魔盒。点应用卡片的「配置」修改设置，页面会自动保存并回读；等提示「已保存」再进游戏。
-- 每次打开 WebUI，仅在已知版本、主用户且确认空闲时，才尝试停止游戏助手一次。游戏中、状态不明或手动刷新时不会自动停止。
+- 每次打开 WebUI，仅在已核实的 ROM、SDK 37、NT72327 显示芯片和主用户下，确认空闲才尝试停止游戏助手一次。读不到版本、活动不明或手动刷新时不会自动停止。
 - 符合条件的原厂预置需二次确认才会备份并接管。接管会替换该游戏的原厂插帧和已有的普通超分规则及关联，**没有恢复按钮，移除配置或卸载模块也不会自动恢复原厂值**。详见[使用指南](docs/usage.md)。
 
 **已知问题：接管游戏后，在游戏助手侧栏切换「低 / 智能 / 高」刷新率可能造成严重卡顿。请保持原设置，不要切换。**
@@ -63,7 +63,7 @@ node --check module/webroot/app.js
 node tests/webui.cjs
 node tests/motion.cjs
 python3 -B scripts/build_pd2337.py
-bash scripts/check-payload.sh dist/v3/vivo-xfold-frame-interpolation-29-v3.0.0.zip
+bash scripts/check-payload.sh dist/v3/vivo-xfold-frame-interpolation-30-v3.0.1.zip
 ```
 
 脚本名称沿用早期机型代号，产物是统一安装包。构建器会编译 [GwConfig.java](helper/GwConfig.java) 并打包 DEX，**不能直接压缩 `module/`**。公开测试使用空表结构和合成配置。不同 Python 压缩库可能产生不同的 ZIP 字节；[发布流程](.github/workflows/release.yml) 会核对安装包的 SHA-256，预检不发布。

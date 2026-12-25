@@ -43,6 +43,7 @@ class Flow(unittest.TestCase):
             text = f.read_text('utf8').replace('/data/data/com.vivo.gamecube/databases/', './')
             text = text.replace('/proc/1/root/vendor/etc/vivo_config.ini', './vivo.ini').replace('/sys/lcm/extic_enable','./extic')
             text = text.replace('/data/adb/vivo-xfold-fi-', './state-').replace('/data/adb/ksu/bin/busybox', './busybox')
+            text = text.replace('/data/local/tmp/vivo-xfold-fi.log','./test.log')
             if f.name == 'gw-config.sh':
                 text = 'echo gw_observer=yes\n'
             target.write_bytes(text.encode())
@@ -62,7 +63,7 @@ class Flow(unittest.TestCase):
         query(self.root/MEM, 'INSERT INTO supportGamesTable(package_name) VALUES (?)', (P,))
         self.prelude = r'''
 id(){ echo 0; }
-getprop(){ case "$1" in ro.vivo.product.model) echo PD2337;; ro.vivo.product.overseas) echo no;; ro.build.version.sdk) echo 37;; persist.vivo.displayic.ver) echo NT72327_IC3.0_V3.5;; ro.vivo.product.version) echo PD2337B_A_17.3.9.2.W10.V000L1;; esac; }
+getprop(){ case "$1" in ro.vivo.product.model) echo PD2337;; ro.vivo.product.overseas) echo "${TEST_OVERSEAS-no}";; ro.build.version.sdk) echo "${TEST_SDK-37}";; persist.vivo.displayic.ver) echo "${TEST_IC-NT72327_IC3.0_V3.5}";; ro.vivo.product.version) echo PD2337B_A_17.3.9.2.W10.V000L1;; esac; }
 am(){ [ "$1" = get-current-user ] && echo "${TEST_USER:-0}" || { echo unexpected >> unexpected; return 1; }; }
 pidof(){ return 1; }
 settings(){ [ "$1" = get ] || { echo unexpected >> unexpected;return 1; };echo 0; }
@@ -87,8 +88,8 @@ pm(){
 cmd(){ for x in "$@"; do :; done; echo "${TEST_LAUNCH:-$x}/.Main"; }
 dumpsys(){
  case "$2" in
-  com.vivo.gamecube) echo "    versionCode=${GC_CODE:-1500702} minSdk=29";;
-  com.vivo.gamewatch) echo '    versionCode=250008 minSdk=28';;
+  com.vivo.gamecube) echo "    versionCode=${GC_CODE-1500702} minSdk=29";;
+  com.vivo.gamewatch) echo "    versionCode=${GW_CODE-250008} minSdk=28";;
   *) echo "    User 0: installed=true hidden=${TEST_HIDDEN:-false} suspended=false"; echo "      firstInstallTime=2026-12-20 10:22:${TEST_SECOND:-37}"; echo '    User 666: installed=false'; echo '      firstInstallTime=1970-01-01 08:00:00';;
  esac
 }
@@ -232,9 +233,40 @@ stat(){
         self.run_cli('add',C,'Camera')
         self.assertEqual(self.games()[C][13],'on')
 
+    def test_component_versions_only_affect_diagnostics(self):
+        self.run_cli('add',P,'Test')
+        for gc,gw in [('1500802','250008'),('1500702','250009'),('1500703','250007'),('9999999','999999'),('','unknown')]:
+            env={'GC_CODE':gc,'GW_CODE':gw}
+            with self.subTest(**env):
+                status=self.run_cli('status',**env).splitlines()
+                self.assertIn('compat=untested',status);self.assertIn('v3=1',status)
+                self.assertIn('sr_path=dimension',status);self.assertEqual(len(self.games(**env)[P]),14)
+        env={'GC_CODE':'1500802','GW_CODE':'250009'}
+        self.run_cli('add',G,'Test',**env);self.run_cli('member',G,'join',**env)
+        self.run_cli('configure',G,'40-120','on','custom','46','42','off',**env)
+        self.run_cli('sr',G,'on',**env);self.run_cli('sync-frame',**env)
+        self.assertEqual(self.games(**env)[G][4:],['40-120','on','custom','46','42','owned','owned','pending','unknown','off'])
+        self.run_cli('configure',G,'40-120','on','custom','46','42','on',**env)
+        self.assertEqual(self.games(**env)[G][13],'on')
+        self.run_cli('sr',G,'off',**env);self.run_cli('member',G,'leave',**env)
+        self.run_cli('remove',G,**env);self.assertEqual(set(self.games(**env)),{P})
+
+    def test_unfamiliar_apks_do_not_override_db_guards(self):
+        self.run_cli('add',P,'Test');env={'GC_CODE':'1500802','GW_CODE':'250009'}
+        for db,ver,cmd in [(MAIN,4,('sr',P,'on')),(FI,5,('configure',P,'30-60','on','stock','-','-','on')),(MEM,18,('member',G,'join'))]:
+            query(self.root/db,'PRAGMA user_version=99')
+            before={n:(self.root/n).read_bytes() for n in [MAIN,FI,MEM]}
+            self.assertIn('ERROR:',self.run_cli(*cmd,ok=False,**env))
+            self.assertEqual(before,{n:(self.root/n).read_bytes() for n in before})
+            query(self.root/db,'PRAGMA user_version='+str(ver))
+        (self.root/'extic').write_bytes(b'00\n')
+        self.assertIn('v3=0',self.run_cli('status',**env).splitlines())
+        self.assertIn('ERROR:',self.run_cli('sr',P,'on',ok=False,**env))
+
     def test_no_fallback_to_advanced_writes_and_protected_history(self):
         self.run_cli('add',P,'polytone')
-        for env in [{'TEST_USER':'666'},{'GC_CODE':'1500703'}]:
+        for env in [{'TEST_USER':'666'},{'TEST_SDK':'36'},{'TEST_IC':'unknown'},{'TEST_OVERSEAS':'yes'}]:
+            env.update(GC_CODE='1500802', GW_CODE='250009')
             self.assertIn('v3=0',self.run_cli('status',**env))
             self.assertIn('ERROR:',self.run_cli('sr',P,'on',ok=False,**env))
         self.assertFalse((self.state/'sr'/P).exists())

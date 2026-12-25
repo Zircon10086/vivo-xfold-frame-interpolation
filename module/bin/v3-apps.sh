@@ -6,8 +6,8 @@ v3_compatible() {
     [ "$(getprop ro.build.version.sdk)" = 37 ] || return 1
     [ "$(getprop ro.vivo.product.overseas)" = no ] || return 1
     [ "$(getprop persist.vivo.displayic.ver)" = NT72327_IC3.0_V3.5 ] || return 1
-    case "$(cat /sys/lcm/extic_enable 2>/dev/null)" in 1|01) : ;; *) return 1 ;; esac
-    [ "${GC_VER:-$(version_code "$GC")}" = 1500702 ] && [ "${GW_VER:-$(version_code "$GW")}" = 250008 ]
+    # APK 版本只记日志。实际写入仍须通过对应数据库和应用归属检查。
+    case "$(cat /sys/lcm/extic_enable 2>/dev/null)" in 1|01) return 0 ;; *) return 1 ;; esac
 }
 
 v3_display_path() {

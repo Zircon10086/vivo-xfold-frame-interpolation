@@ -75,11 +75,11 @@
   }
 
   function renderStatus() {
-    const s = status, matched = s.compat === 'matched';
+    const s = status;
     const init = pro() && s.frame_count === 'pending';
     const isV3 = v3on();
     text('subLine', s.model ? ('vivo ' + s.model + (s.ic ? ' · ' + s.ic : '')) : '未识别设备');
-    text('compat', !s.profile ? '状态不可用' : matched ? '适配版本匹配' : '当前版本未经验证');
+    text('compat', !s.profile ? '状态不可用' : isV3 ? '逐应用配置' : '基础配置');
     let title = '能力已声明', guide = '先导入游戏，再到游戏魔盒中选择插帧档位。';
     if (!s.profile) { title = '读取失败'; guide = '检查管理器权限后，点击刷新重试。'; }
     else if (s.nova_supported === '0') { title = '待适配'; guide = '未识别到已知 Nova 显示通路。已保留系统配置，暂不执行写入。'; }

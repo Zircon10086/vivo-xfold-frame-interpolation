@@ -146,6 +146,8 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
     def test_stable_compatibility_messages(self):
         src=self.prelude+ENTRY_MOCK+script('customize.sh')
         for options,want in [({},'版本均匹配'),({'CUBE_MOCK':'1500703'},'游戏魔盒=1500703（验证版本 1500702）'),
+                             ({'CUBE_MOCK':'1500802'},'游戏魔盒=1500802（验证版本 1500702）'),
+                             ({'WATCH_MOCK':'250009'},'GameWatch=250009（验证版本 250008）'),
                              ({'WATCH_MOCK':'250008x'},'GameWatch=未知（验证版本 250008）'),
                              ({'MOCK_FAIL':'dumpsys'},'游戏魔盒=未知'),({'SDK_MOCK':'36'},'SDK=36（验证版本 37）'),
                              ({'ROM_MOCK':'other'},'ROM=other（验证版本 PD2337B_A_17.3.9.2.W10.V000L1）'),
@@ -154,7 +156,7 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
                 output=shell(src,self.root,**options)
                 log=(self.root/'install.log').read_text('utf8').splitlines()[-1]
                 for result in (output,log):
-                    self.assertIn('v3.0.0 profile=',result)
+                    self.assertIn('v3.0.1 profile=',result)
                     self.assertIn('compat='+('untested' if options else 'matched'),result)
                     self.assertIn(want,result)
                     self.assertIn('可能会软重启',result)
@@ -169,7 +171,7 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
 
     def check_entry(self, expected, **env):
         with TemporaryDirectory(dir=self.root) as tmp:
-            src=self.prelude+ENTRY_MOCK+script('profiles/device.sh')+'\nset -u\nselect_device || exit 2\nwebui_entry_stop\n'
+            src=self.prelude+ENTRY_MOCK+script('profiles/device.sh')+'\nLOG=./entry.log\nset -u\nselect_device || exit 2\nwebui_entry_stop\n'
             result=shell(src,Path(tmp),expected!='failed',**env)
             self.assertEqual(result.splitlines(),['entry_stop='+expected])
             actions=Path(tmp)/'actions'
@@ -184,6 +186,30 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
         self.check_entry('stopped',CHANGE='secure:gamecube_super_resolution',VALUE='0:0')
         self.check_entry('stopped',MOCK_FAIL='delayed')
         self.check_entry('idle',MOCK_FAIL='idle')
+
+    def test_version_warning_does_not_bypass_activity_or_platform_checks(self):
+        for versions in ({'CUBE_MOCK':'1500802'}, {'WATCH_MOCK':'260000'}, {'CUBE_MOCK':'1700000','WATCH_MOCK':'270000'}):
+            self.check_entry('stopped',**versions)
+            self.check_entry('skipped',CHANGE='secure:is_game_mode',VALUE='1',**versions)
+            self.check_entry('unknown',CHANGE='system:nova_sr_status',VALUE='null',**versions)
+            self.check_entry('unknown',ROM_MOCK='different',**versions)
+        self.check_entry('unknown',CUBE_MOCK='')
+        self.check_entry('unknown',CUBE_MOCK='1500802',SDK_MOCK='36')
+
+    def test_component_warnings_are_logged_only_on_entry_not_in_status_protocol(self):
+        src=script('bin/vivo-memc.sh').replace('MODDIR=${0%/*}; MODDIR=${MODDIR%/bin}', 'MODDIR=.')
+        mock=self.prelude+ENTRY_MOCK+'\nsh(){ echo gw_observer=yes; }\npidof(){ return 1; }\ncat(){ return 1; }\n'
+        versions={'CUBE_MOCK':'1500802','WATCH_MOCK':'250009','MOCK_FAIL':'idle'}
+        log=self.root/'install.log'
+        for op in ('entry-status','status','status'):
+            result=shell(mock+'set -- '+op+'\n'+src,self.root,**versions)
+            self.assertIn('compat=untested',result.splitlines());self.assertNotIn('WARN:',result)
+            self.assertIn('gc_version=1500802',result);self.assertIn('gw_version=250009',result)
+            self.assertEqual('entry_stop=idle' in result,op=='entry-status')
+        self.assertEqual(len(log.read_text('utf8').splitlines()),1)
+        self.assertIn('webui GC=1500802 GW=250009 WARN:',log.read_text('utf8'))
+        self.assertIn('可能出现兼容性问题',log.read_text('utf8'))
+        self.assertFalse((self.root/'actions').exists())
 
     def test_entry_preserves_sessions(self):
         for key,value in [('system:is_game_mode','1'),('secure:is_game_mode','1'),
