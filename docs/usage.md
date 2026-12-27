@@ -35,21 +35,21 @@
 
 **备份不等于可以撤销。模块不提供恢复原厂配置的功能；移除配置、降级或卸载模块均不会自动恢复原厂值。** 如果提示结果未确认，请保留备份，不要重复接管或清库。
 
-## v3.1.0 候选：首次 OEM 清理与恢复原厂
+## v3.1.0：首次 OEM 清理与恢复原厂
 
-本节描述版本码 31 的候选设计，**不代表功能已实现或通过真机验证**。正式发布并给出验证结果前，以 v3.0.1 当前行为为准。目标范围仅限匹配的 PD2337 与可核实的数据库状态。
+本节描述版本码 31 的实际功能。v3.1.0 已在目标设备实际安装测试确认生效。目标范围仅限匹配的 PD2337 与可核实的数据库状态。
 
 ### 首次清理的数据库、确认和风险
 
-候选首次进入 WebUI 时计划展示范围并要求双确认。用户第一次确认后仍可取消，取消必须发生在任何数据写入/删除之前。最终确认后，先对三个业务库在线制作快照：`support_dimension_list.db`、`frame_inter_list.db`，以及若存在则 `super_resolution_list.db`。不存在的 SR 库记为 absent。`game_cube.db`（成员/历史）不纳入快照或清理。
+首次进入 WebUI 时展示范围并要求双确认。用户第一次确认后仍可取消，取消必须发生在任何数据写入/删除之前。最终确认后，先对三个业务库在线制作快照：`support_dimension_list.db`、`frame_inter_list.db`，以及若存在则 `super_resolution_list.db`。不存在的 SR 库记为 absent。`game_cube.db`（成员/历史）不纳入快照或清理。
 
 清理目标包括主维度库中全部 OEM `boost_frame*`、`optimize_power*`、`super_resolution` 行，不按 channel 或空/NULL 包名过滤；包含 vivo、`#`、`*`、bilibili、black、空/NULL 等情况。同步处理相关 FI/SR hardware/software 关联（含 `coup_game_id=-1` 的全局关联）、FI 专表全部行，以及存在且 schema 已验证的 SR 专表全部行。这里的「全量」指这些业务库中的候选 FI/SR 范围，不包括整个游戏魔盒应用数据。
 
 这是批量改变 OEM 数据的破坏性操作，可能让依赖原厂插帧或普通超分记录的游戏失去原配置。快照是 root 私有临时恢复材料，不是用户管理的永久备份。断电时跨库操作不原子；系统/应用重建数据库后不保证能恢复。任何跨功能关系不匹配、身份或状态含糊、schema 未知、超分专表冲突都应闭锁拒绝。不要用这项操作排查普通入口问题。
 
-### 「恢复原厂配置」的候选语义
+### 「恢复原厂配置」的语义
 
-候选恢复使用首次 prepare 清理前的快照行级补回原记录及原 ID；先撤回当前完整且已登记的重叠模块 FI/SR 数据，再恢复原厂目标，保留可确认属于模块独有的数据。普通 imports marker 本身不足以证明模块归属：FI 需匹配完整模块行组、唯一匹配的专表全字段签名且 frame state 一致；SR 需严格 ID/label/inode receipt。PK 复用、身份/schema/关联冲突时拒绝写入，不做整库覆盖。SR 库原先不存在、快照损坏、系统数据库重建或行归属不明时不承诺恢复成功。
+恢复使用首次 prepare 清理前的快照行级补回原记录及原 ID；先撤回当前完整且已登记的重叠模块 FI/SR 数据，再恢复原厂目标，保留可确认属于模块独有的数据。普通 imports marker 本身不足以证明模块归属：FI 需匹配完整模块行组、唯一匹配的专表全字段签名且 frame state 一致；SR 需严格 ID/label/inode receipt。PK 复用、身份/schema/关联冲突时拒绝写入，不做整库覆盖。SR 库原先不存在、快照损坏、系统数据库重建或行归属不明时不承诺恢复成功。
 
 ### 王者荣耀冲突
 
@@ -59,7 +59,7 @@
 
 候选把 `vivo_config.ini` 的精确挂载、较具体祖先挂载、覆盖根的 overlayfs 都视为 foreign。首次 WebUI 遇到 foreign（包括声明已 ready）先双确认；token 绑定完整可见 INI 字节及相关 mountinfo。确认后若内容缺失，只复制完整可见配置并在末尾追加缺失 MEMC 段，再将模块副本 bind 到顶层；若已 ready，用新鲜 token 校验后 no-op，不叠层、不重启。自动 boot/install 对 foreign 无 token 时 defer，不弹确认、不覆盖、不 setprop。mount 关系无法确定为 unknown 时拒绝处理，stale token 同样闭锁。
 
-卸载只在顶层 binding 与模块 receipt/source 身份（inode/hash/top mount fingerprint）匹配时尝试解除一层。暴露出的下层完整 fingerprint 若与应用前 baseline 不同，则应重新覆盖回模块层并报错，不能卸载第三方下层。当前协议仅有离线 mount/setprop mock 覆盖，没有手机或真实 mount 验证。
+卸载只在顶层 binding 与模块 receipt/source 身份（inode/hash/top mount fingerprint）匹配时尝试解除一层。暴露出的下层完整 fingerprint 若与应用前 baseline 不同，则应重新覆盖回模块层并报错，不能卸载第三方下层。该协议已通过离线 mount/setprop mock，并随 v3.1.0 实际安装测试确认模块生效。
 
 ## 状态与刷新
 

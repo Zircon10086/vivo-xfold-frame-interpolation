@@ -1,6 +1,6 @@
 # vivo X Fold 统一模块 · v2.0.0
 
-> **v3.1.0 Code 31 候选已完成离线验证，尚未发布或进行真机安装。** 候选包为 `dist/v3/vivo-xfold-frame-interpolation-31-v3.1.0.zip`。它增加 PD2337 原厂 FI/SR 备份恢复和外部 `vivo_config` 挂载确认流程，详细边界见 [v3.1.0 说明](docs/releases/v3.1.0.md)。
+> **v3.1.0 Code 31 已正式发布，并已在目标设备实际安装测试确认生效。** 安装包为 `dist/v3/vivo-xfold-frame-interpolation-31-v3.1.0.zip`。它增加 PD2337 原厂 FI/SR 备份恢复和外部 `vivo_config` 挂载确认流程，详细边界见 [v3.1.0 说明](docs/releases/v3.1.0.md)。
 
 > [!CAUTION]
 > **本项目采用 GNU AGPL-3.0 协议开源：任何二次分发、修改部署（含提供在线/网络服务）或引用本项目代码的程序，均必须同样以 AGPL-3.0 协议开放完整源代码，严禁闭源商用。否则授权自动终止，将直接构成未经许可的著作权侵权！**
