@@ -114,6 +114,7 @@ v3_sr() {
     [ -n "${DB:-}" ] && [ -f "$DB" ] && [ ! -L "$DB" ] && [ -s "$DB" ] || die '游戏魔盒维度库尚未就绪或异常，未修改任何记录'
 
     lock_db
+    factory_clear
 
     _vs_sr="$STATE_DIR/sr"
     [ ! -L "$STATE_DIR" ] || die '登记目录异常，未修改任何记录'

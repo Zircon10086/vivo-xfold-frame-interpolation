@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import build_pd2337 as build
 
 MODULE = ROOT / 'module'
-SDK = build.SDK / 'platform-tools'
+SDK = Path(r'C:\AndroidBuild\toolchain\sdk\platform-tools')
 ENV = dict(os.environ, MSYS2_ARG_CONV_EXCL='*', LC_ALL='C.UTF-8')
 if not shutil.which('sqlite3') and (SDK / 'sqlite3.exe').exists():
     ENV['PATH'] = str(SDK) + os.pathsep + ENV['PATH']
@@ -53,7 +53,8 @@ def query(path, sql, args=()):
 
 class DeviceCase(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        desktop = Path.home() / 'Desktop'
+        tmp = tempfile.TemporaryDirectory(dir=desktop if desktop.is_dir() else None)
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.main, self.fi = self.dir / DB, self.dir / FI

@@ -2,11 +2,11 @@
 """Real WebView2 layout check for the v3 WebUI.
 
 Loads the actual module/webroot/index.html, style.css and app.js inside a hidden
-pywebview (Edge WebView2) window, in a fixed-width iframe, with a minimal ksu
-mock following tests/webui.cjs.  Checks 320/360/393/720/884 px widths in light
-and dark themes for overflow, touch targets, summary grids, configuration
-readbacks, preset takeover and import.  No ADB, network, Git or user
-windows are touched.  A watchdog exits the process if WebView2 hangs.
+pywebview (Edge WebView2) window, in a fixed-width iframe, with a stateful ksu
+mock following tests/webui.cjs. Checks 320/360/393/679/680/720/884 px widths in
+light and dark themes for overflow, touch targets, summary grids, configuration
+readbacks, factory prepare/restore, INI confirmation and import. No ADB, network,
+Git or user windows are touched. A watchdog exits the process if WebView2 hangs.
 """
 import json
 import os
@@ -17,8 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WEBROOT = ROOT / "module" / "webroot"
-WIDTHS = [320, 360, 393, 720, 884]
-WATCHDOG_SECONDS = 130
+WIDTHS = [320, 360, 393, 679, 680, 720, 884]
+WATCHDOG_SECONDS = 240
 
 def _hard_exit(code, message=None):
     if message:
@@ -31,18 +31,41 @@ MOCK_JS = r"""
   'use strict';
   var calls = [];
   window.__mockCalls = calls;
+  var firstBoot = parent.__mockScenario === 'first-boot';
+  var factoryToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  var iniToken = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
   var status = {
     model: 'X Fold3 Pro', profile: 'xfold3pro', ic: 'NT72327_IC3.0_V3.5', compat: 'matched',
     gw_version: '250008', ini: '1', memc: '1', req: '1:9:12270:60:120', eff: '120',
     gc_pid: '5451', gc_version: '1500702', gw_observer: 'no',
     frame_count: '2', gw_state: 'mounted', gw_mode: 'auto', nova_supported: '1',
-    delay: 4, v3: '1', sr_path: 'dimension', nova_memc: '1', nova_sr: '0'
+    delay: 4, v3: '1', sr_path: 'dimension', nova_memc: '1', nova_sr: '0',
+    ini_mount: 'own', ini_token: iniToken, ini_bytes: '2048',
+    ini_sha: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+    declaration: 'ready', factory_state: 'active', factory_token: factoryToken,
+    factory_rows: '6', factory_backup: '/data/adb/vivo-xfold-fi-pd2337/backups/factory-test'
   };
   var longLabel = '超长应用名称测试-用于检查横向溢出与截断行为';
   var games = [
     ['co.impactstd.K4', 'polytone', '60-120', 'managed', '60-120', 'on', 'custom', '50', '45', 'owned', 'existing', 'ok', 'unknown', 'on'],
-    ['com.example.verylongpackagename.application', longLabel, '30-60', 'preset', '30-60', 'off', 'relaxed', '-', '-', 'vendor', 'existing', 'ok', 'unknown', 'unknown']
+    ['com.example.verylongpackagename.application', longLabel, '30-60', firstBoot ? 'preset' : 'managed', '30-60', 'off', 'relaxed', '-', '-', firstBoot ? 'vendor' : 'off', 'existing', 'ok', 'unknown', firstBoot ? 'unknown' : 'on']
   ];
+  if (firstBoot) {
+    status.ini = '1'; status.ini_mount = 'foreign'; status.declaration = 'ready';
+    status.factory_state = 'needs-confirm'; status.factory_backup = '';
+  }
+  var originalFactoryPreset = firstBoot ? games[1].slice() : null;
+  window.__mockStatus = status;
+  window.__mockIniWrites = 0;
+  function fields(keys) { return keys.map(function (k) { return k + '=' + status[k]; }).join('\n'); }
+  function addOverlapModule() {
+    if (!originalFactoryPreset || games.some(function (r) { return r[0] === originalFactoryPreset[0]; })) return;
+    var row = originalFactoryPreset.slice();
+    row[3] = 'managed'; row[9] = 'owned'; row[11] = 'ok'; row[13] = 'on';
+    games.push(row);
+  }
+  window.__seedOverlapModule = addOverlapModule;
+  window.__setMockIni = function (values) { Object.assign(status, values); };
   var packagesInfo = [
     { packageName: 'app.test', label: "O'Brien" },
     { package: 'com.android.camera', appLabel: '相机' },
@@ -64,6 +87,10 @@ MOCK_JS = r"""
           out = (args === 'entry-status' ? 'entry_stop=stopped\n' : '') +
             Object.keys(status).map(function (k) { return k + '=' + status[k]; }).join('\n');
           err = 0;
+        } else if (args === 'factory-status') {
+          out = fields(['factory_state','factory_token','factory_rows','factory_backup']); err = 0;
+        } else if (args === 'ini-status') {
+          out = fields(['ini_mount','ini_token','ini_bytes','ini_sha','declaration','ini']); err = 0;
         } else if (op === 'games') {
           out = games.map(function (r) { return r.join('\t'); }).join('\n');
           err = 0;
@@ -77,9 +104,20 @@ MOCK_JS = r"""
         } else if (op === 'sr' && row && row[9] !== 'vendor' && words.length === 3 && /^(on|off)$/.test(words[2])) {
           row[9] = words[2] === 'on' ? 'owned' : 'off';
           err = 0; out = row[9] === 'owned' ? '已登记普通超分资格' : '已撤回普通超分资格';
-        } else if (op === 'takeover' && row && row[3] === 'preset' && words.length === 4 && words[2] === '--confirmed' && words[3] === row[9]) {
-          row.splice(2, 12, '60-120', 'managed', '60-120', 'on', 'stock', '-', '-', 'owned', 'existing', 'ok', 'unknown', 'on');
-          err = 0; out = 'takeover=verified\nbackup=/data/adb/vivo-xfold-fi-pd2337/backups/takeover-test\nsr=owned';
+        } else if (op === 'factory-prepare' && words.length === 3 && words[1] === factoryToken && words[2] === '--confirmed' && ['needs-confirm','restored'].includes(status.factory_state)) {
+          games = games.filter(function (r) { return !r[3].split(/\s+/).includes('preset'); });
+          status.factory_state = 'active'; status.factory_backup = '/data/adb/vivo-xfold-fi-pd2337/backups/factory-test';
+          err = 0; out = 'factory=verified\naction=prepare\nbackup=' + status.factory_backup;
+        } else if (op === 'factory-restore' && words.length === 3 && words[1] === factoryToken && words[2] === '--confirmed' && status.factory_state === 'active' && originalFactoryPreset) {
+          games = games.filter(function (r) { return !(r[0] === originalFactoryPreset[0] && r[3].split(/\s+/).includes('managed')); });
+          games.push(originalFactoryPreset.slice());
+          status.factory_state = 'restored';
+          err = 0; out = 'factory=verified\naction=restore\nbackup=' + status.factory_backup;
+        } else if (op === 'reapply-cap' && words.length === 2 && words[1] === iniToken && status.ini_mount === 'foreign' && status.declaration === 'missing') {
+          status.ini = '1'; status.declaration = 'ready'; window.__mockIniWrites++;
+          err = 0; out = 'capability=verified\ndeclaration=ready';
+        } else if (op === 'reapply-cap' && words.length === 2 && words[1] === iniToken && status.ini_mount === 'foreign' && status.ini === '1' && status.declaration === 'ready') {
+          err = 0; out = 'capability=verified\ndeclaration=ready\nwrite=none';
         }
         if (!err && (op === 'configure' || op === 'sr') && window.__inlineAck) out += '\nsaved_row=' + row.join('\t');
       }
@@ -205,6 +243,7 @@ HOST_JS = r"""
   async function runTest(width, theme) {
     var fail = [];
     function need(cond, msg) { if (!cond) fail.push(msg); }
+    window.__mockScenario = !window.__sampleMotion && width === 320 && theme === 'light' ? 'first-boot' : '';
 
     frame.style.width = width + 'px';
     document.documentElement.style.colorScheme = frame.style.colorScheme = theme;
@@ -214,6 +253,8 @@ HOST_JS = r"""
     var loaded = new Promise(function (resolve) { frame.onload = resolve; });
     frame.srcdoc = window.__DOC;
     await loaded;
+    var win = frame.contentWindow;
+    var doc = frame.contentDocument;
     if (!window.__sampleMotion) {
       var noAnim = frame.contentDocument.createElement('style');
       noAnim.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}';
@@ -225,12 +266,22 @@ HOST_JS = r"""
       return w && d && w.__mockCalls && w.__mockCalls.indexOf('games') >= 0 &&
         d.querySelectorAll('#gameList > .game').length === 2 &&
         d.getElementById('gameCount') && d.getElementById('gameCount').textContent === '2' &&
-        !d.getElementById('importCard').disabled;
+        (parent.__mockScenario === 'first-boot' || !d.getElementById('importCard').disabled);
     }, 8000, 'app ready');
+    if (parent.__mockScenario === 'first-boot') {
+      await waitFor(()=>!byId('mask').hidden && byId('dlgBody').textContent.includes('当前文件已有完整声明'),3000,'foreign ready INI startup confirmation');
+      need(byId('dlgBody').textContent.includes('不改写或重启') && byId('dlgBody').textContent.includes('2048 字节'), 'foreign ready prompt should explain no-op and preserve file details');
+      byId('dlgOk').click();
+      await waitFor(()=>!byId('mask').hidden && /2\/2/.test(byId('dlgTitle').textContent),3000,'foreign ready INI second confirmation');
+      byId('dlgOk').click();
+      await waitFor(()=>!byId('mask').hidden && byId('dlgBody').textContent.includes('全部原厂插帧、节能和超分规则'),3000,'factory startup confirmation');
+      need(win.__mockCalls.filter(c=>c.startsWith('reapply-cap ')).length===1 && win.__mockIniWrites===0 && win.__mockStatus.ini==='1' && win.__mockStatus.declaration==='ready', 'confirmed foreign ready INI should call reapply-cap without writing');
+      byId('dlgCancel').click();
+      await waitFor(()=>byId('mask').hidden && !byId('importCard').disabled,3000,'startup confirmations cancelled');
+      need(!win.__mockCalls.some(c=>c.startsWith('factory-prepare ')), 'cancelled factory startup confirmation performed a write');
+    }
     await sleep(450);
 
-    var win = frame.contentWindow;
-    var doc = frame.contentDocument;
     var cw = win.innerWidth;
     var result = { width: width, theme: theme, failures: fail };
     // Exercise both response formats at every width, without synthetic client-side state patches.
@@ -380,11 +431,14 @@ HOST_JS = r"""
         sheetTop: round(doc.getElementById('detailSheet').getBoundingClientRect().top),
         frameRect: (function () { var r = frame.getBoundingClientRect(); return { top: round(r.top), height: round(r.height) }; })()
       },
-      controls: ['importCard', 'btnRefresh', 'btnRestartGc', 'btnReapply', 'btnPrune', 'btnResetGc'].map(function (id) { return control(doc, win, id); })
+      controls: ['importCard', 'btnRefresh', 'btnRestartGc', 'btnReapply', 'btnFactoryPrepare', 'btnFactoryRestore', 'btnPrune', 'btnResetGc'].map(function (id) { return control(doc, win, id); })
     };
     result.home.controls.forEach(function (c) {
-      need(c.found && c.hasBox && c.inViewportX, 'home control not visible/within width: ' + JSON.stringify(c));
+      need(c.found && (c.hidden || c.hasBox && c.inViewportX), 'home control not visible/within width: ' + JSON.stringify(c));
     });
+    need(byId('btnPrune').hidden, 'legacy prune button should be replaced on factory-capable v3');
+    need(byId('btnFactoryRestore').hidden === (win.__mockStatus.factory_state !== 'active') && byId('btnFactoryRestore').disabled === (win.__mockStatus.factory_state !== 'active'), 'factory restore visibility/availability does not match state');
+    need(byId('btnFactoryPrepare').hidden === !['needs-confirm','restored'].includes(win.__mockStatus.factory_state), 'factory prepare visibility does not match state');
     // First card action buttons should be real visible buttons in the viewport width.
     var firstActions = cards[0].querySelectorAll('.game-actions .btn');
     result.home.actions = Array.prototype.slice.call(firstActions).map(function (b) {
@@ -501,35 +555,110 @@ HOST_JS = r"""
     await waitFor(function () { return doc.getElementById('detailSheet').hidden; }, 3000, 'detail sheet close');
     await sleep(120);
 
-    // ---------- Vendor preset: require both confirmations before changing ownership ----------
-    var preset=doc.querySelectorAll('#gameList > .game')[1];
-    var conf=Array.from(preset.querySelectorAll('.game-actions button')).find(b=>b.textContent==='配置');
-    if (!conf) throw new Error('missing preset configuration action');
-    conf.click();
-    await waitFor(()=>!byId('detailSheet').hidden && !byId('takeoverArea').hidden && !byId('takeoverBtn').hidden,3000,'preset takeover shown');
-    await sleep(280);
-    var takeover=onScreen(doc,win,'takeoverBtn');
-    need(takeover.visible && takeover.h>=44 && !byId('takeoverBtn').disabled && byId('takeoverBtn').textContent==='移除原厂配置并启用模块配置','invalid takeover control');
-    result.contrast.preset=readable(byId('detailSheet'));
-    var beforeTakeover=win.__mockCalls.length;
-    byId('takeoverBtn').click();
-    await waitFor(()=>!byId('mask').hidden,2000,'first takeover prompt');
-    need(onScreen(doc,win,'dlgOk').visible && onScreen(doc,win,'dlgCancel').visible, 'takeover prompt controls not hittable');
-    byId('dlgOk').click();
-    await waitFor(()=>!byId('mask').hidden && /2\/2/.test(byId('dlgTitle').textContent),2000,'second takeover prompt');
-    need(!win.__mockCalls.slice(beforeTakeover).some(c=>c.startsWith('takeover ')), 'first confirmation performed takeover');
-    result.contrast.confirm=readable(byId('mask'));
-    byId('dlgOk').click();
-    await waitFor(()=>{
-      var calls=win.__mockCalls.slice(beforeTakeover), idx=calls.indexOf('takeover com.example.verylongpackagename.application --confirmed vendor');
-      return idx>=0 && calls.indexOf('games',idx+1)>idx && calls.indexOf('status',idx+1)>idx && byId('job').hidden && byId('takeoverArea').hidden && byId('takeoverBtn').hidden;
-    },4000,'takeover readback');
-    need(win.__mockCalls.slice(beforeTakeover).filter(c=>c.startsWith('takeover ')).length===1, 'takeover issued multiple writes');
-    if (!byId('mask').hidden && byId('dlgCancel').hidden) byId('dlgOk').click();
-    await waitFor(()=>byId('mask').hidden,2000,'takeover prompt dismissed');
-    need(switchState('fi',true) && switchState('sr',true), 'takeover did not restore controlled feature switches');
-    byId('detailClose').click();
-    await waitFor(()=>byId('detailSheet').hidden,3000,'close after takeover');
+    // ---------- Global factory workflow: cancel startup, prepare, then restore ----------
+    if (parent.__mockScenario === 'first-boot') {
+      async function twoStage(cancelFinal, label) {
+        await waitFor(()=>!byId('mask').hidden && /1\/2/.test(byId('dlgTitle').textContent),3000,label+' first confirmation');
+        byId('dlgOk').click();
+        await waitFor(()=>!byId('mask').hidden && /2\/2/.test(byId('dlgTitle').textContent),3000,label+' second confirmation');
+        if (cancelFinal) byId('dlgCancel').click(); else byId('dlgOk').click();
+      }
+      async function dismissReceipt() {
+        await waitFor(()=>!byId('mask').hidden && byId('dlgCancel').hidden && byId('dlgTitle').textContent==='处理完成',3000,'factory receipt');
+        byId('dlgOk').click();
+        await waitFor(()=>byId('mask').hidden && byId('job').hidden,3000,'factory receipt dismissed');
+      }
+
+      // Foreign/missing capability: cancellation at either confirmation stage is read-only.
+      win.__setMockIni({ini:'0',ini_mount:'foreign',declaration:'missing'});
+      var missingRefresh=win.__mockCalls.length;
+      byId('btnRefresh').click();
+      await waitFor(()=>win.__mockCalls.slice(missingRefresh).includes('games') && byId('job').hidden && !byId('btnRefresh').disabled,3000,'switch foreign ready fixture to missing');
+      var iniStart=win.__mockCalls.length;
+      need(byId('btnReapply').offsetHeight>0 && !byId('btnReapply').disabled, 'foreign missing INI should offer confirmed reapply');
+      byId('btnReapply').click();
+      await waitFor(()=>!byId('mask').hidden && byId('dlgBody').textContent.includes('2048 字节'),3000,'INI scope details');
+      need(byId('dlgBody').textContent.includes('当前可见完整文件') && byId('dlgBody').textContent.includes('cccccccccccccccc'), 'INI prompt omits full-file preservation or digest');
+      byId('dlgCancel').click();
+      await waitFor(()=>byId('mask').hidden && byId('job').hidden,3000,'cancel INI first stage');
+      byId('btnReapply').click();
+      await twoStage(true,'INI reapply');
+      await waitFor(()=>byId('mask').hidden && byId('job').hidden,3000,'cancel INI second stage');
+      need(!win.__mockCalls.slice(iniStart).some(c=>c.startsWith('reapply-cap ')), 'cancelled INI confirmation wrote config');
+
+      byId('btnReapply').click();
+      await twoStage(false,'INI reapply');
+      await waitFor(()=>byId('mask').hidden && byId('job').hidden && win.__mockStatus.ini==='1' && win.__mockStatus.declaration==='ready',4000,'INI capability readback');
+      need(win.__mockCalls.slice(iniStart).filter(c=>c.startsWith('reapply-cap ')).join(' ')==='reapply-cap '+win.__mockStatus.ini_token, 'reapply-cap command mismatch or duplicate');
+      need(win.__mockIniWrites===1, 'missing declaration should be appended exactly once');
+      need(byId('btnReapply').disabled, 'ready declaration should suppress further INI writes');
+      var readyWrites=win.__mockCalls.filter(c=>c.startsWith('reapply-cap ')).length;
+      win.__setMockIni({ini:'0',ini_mount:'unknown',declaration:'unknown'});
+      var unknownRefresh=win.__mockCalls.length;
+      byId('btnRefresh').click();
+      await waitFor(()=>win.__mockCalls.slice(unknownRefresh).includes('games') && !byId('btnRefresh').disabled,3000,'unknown INI refresh');
+      need(byId('btnReapply').disabled, 'unknown mount must disable reapply');
+      byId('btnReapply').click();
+      need(win.__mockCalls.filter(c=>c.startsWith('reapply-cap ')).length===readyWrites && win.__mockIniWrites===1, 'unknown mount attempted reapply or changed INI');
+      win.__setMockIni({ini:'1',ini_mount:'own',declaration:'ready'});
+      var readyRefresh=win.__mockCalls.length;
+      byId('btnRefresh').click();
+      await waitFor(()=>win.__mockCalls.slice(readyRefresh).includes('games') && byId('job').hidden && !byId('btnRefresh').disabled,3000,'restore ready INI fixture');
+
+      // The bottom action has its own two-stage scope check and remains cancellable.
+      var beforeFactoryCancel=win.__mockCalls.length;
+      if (byId('btnFactoryPrepare').hidden || byId('btnFactoryPrepare').disabled) throw new Error('factory prepare button unavailable: state='+win.__mockStatus.factory_state+' token='+win.__mockStatus.factory_token+' pending='+byId('job').textContent+' calls='+JSON.stringify(win.__mockCalls.slice(-5)));
+      byId('btnFactoryPrepare').click();
+      await twoStage(true,'factory prepare');
+      await waitFor(()=>byId('mask').hidden && byId('job').hidden,3000,'cancel factory prepare');
+      need(!win.__mockCalls.slice(beforeFactoryCancel).some(c=>c.startsWith('factory-prepare ')), 'cancelled factory scope wrote config');
+      byId('btnFactoryPrepare').click();
+      await twoStage(true,'factory prepare');
+      await waitFor(()=>byId('mask').hidden && byId('job').hidden,3000,'cancel factory final confirmation');
+      need(!win.__mockCalls.slice(beforeFactoryCancel).some(c=>c.startsWith('factory-prepare ')), 'factory second-stage cancellation wrote config');
+
+      // Legacy per-game entry closes the detail before invoking global prepare.
+      var preset=doc.querySelector('#gameList [data-pkg="com.example.verylongpackagename.application"]');
+      var conf=preset && Array.from(preset.querySelectorAll('.game-actions button')).find(b=>b.textContent==='配置');
+      if (!conf) throw new Error('missing factory preset configuration action');
+      conf.click();
+      await waitFor(()=>!byId('detailSheet').hidden && !byId('takeoverArea').hidden && !byId('takeoverBtn').hidden,3000,'global prepare entry shown from preset');
+      await sleep(180);
+      var takeover=onScreen(doc,win,'takeoverBtn');
+      need(takeover.visible && takeover.h>=44 && !byId('takeoverBtn').disabled && byId('takeoverBtn').textContent==='备份原厂并启用模块配置','invalid global prepare entry');
+      result.contrast.preset=readable(byId('detailSheet'));
+      var beforePrepare=win.__mockCalls.length;
+      byId('takeoverBtn').click();
+      await waitFor(()=>byId('detailSheet').hidden && !byId('mask').hidden,3000,'detail closes before global confirmation');
+      need(!win.__mockCalls.slice(beforePrepare).some(c=>c.startsWith('factory-prepare ')), 'prepare started before range confirmations');
+      result.contrast.confirm=readable(byId('mask'));
+      await twoStage(false,'factory prepare');
+      await waitFor(()=>!byId('mask').hidden && byId('dlgTitle').textContent==='处理完成' && win.__mockStatus.factory_state==='active' && byId('gameList').children.length===1,4000,'factory prepare readback');
+      need(win.__mockCalls.slice(beforePrepare).filter(c=>c.startsWith('factory-prepare ')).join(' ')==='factory-prepare '+win.__mockStatus.factory_token+' --confirmed', 'factory prepare command mismatch or duplicate');
+      need(!byId('btnFactoryRestore').hidden && byId('btnFactoryPrepare').hidden, 'active factory state visibility mismatch');
+      await dismissReceipt();
+      need(!byId('btnFactoryRestore').disabled, 'active factory state should enable restore after the job completes');
+
+      // Simulate a later import overlapping an original preset and restore it.
+      win.__seedOverlapModule();
+      var overlapRefresh=win.__mockCalls.length;
+      byId('btnRefresh').click();
+      await waitFor(()=>win.__mockCalls.slice(overlapRefresh).includes('games') && !byId('btnRefresh').disabled && byId('gameList').children.length===2,3000,'overlapping module fixture');
+      var beforeRestore=win.__mockCalls.length;
+      byId('btnFactoryRestore').click();
+      await twoStage(false,'factory restore');
+      await waitFor(()=>!byId('mask').hidden && byId('dlgTitle').textContent==='处理完成' && win.__mockStatus.factory_state==='restored' && byId('gameList').children.length===2,4000,'factory restore readback');
+      need(win.__mockCalls.slice(beforeRestore).filter(c=>c.startsWith('factory-restore ')).join(' ')==='factory-restore '+win.__mockStatus.factory_token+' --confirmed', 'factory restore command mismatch or duplicate');
+      need(byId('btnFactoryRestore').hidden && byId('btnFactoryRestore').disabled && byId('btnFactoryPrepare').offsetHeight>0, 'restored factory state buttons mismatch');
+      var restoredRows=Array.from(byId('gameList').children);
+      need(restoredRows.some(r=>r.dataset.pkg==='co.impactstd.K4') && restoredRows.some(r=>r.dataset.pkg==='com.example.verylongpackagename.application' && r.textContent.includes('原厂配置 · 尚未启用模块')), 'restore failed to keep module-only row or restore factory preset');
+      need(win.__mockCalls.filter(c=>c.startsWith('factory-prepare ')).length===1 && win.__mockCalls.filter(c=>c.startsWith('factory-restore ')).length===1, 'factory workflow repeated a write or auto-reprepared');
+      await dismissReceipt();
+    } else {
+      need(win.__mockStatus.factory_state==='active', 'default factory mock should start active');
+      need(!Array.from(doc.querySelectorAll('#gameList > .game')).some(el=>el.querySelector('.tag')?.textContent.includes('原厂配置')), 'active mock contains an impossible factory preset row');
+      need(byId('takeoverArea').hidden && byId('takeoverBtn').hidden, 'active module-only detail exposed preset takeover');
+    }
 
     // ---------- Import sheet ----------
     doc.getElementById('importCard').click();
@@ -820,7 +949,7 @@ def print_width_result(r):
             print("    - " + f, flush=True)
     controls = []
     for c in home.get("controls", []):
-        controls.append("%s:%s" % (c.get("id"), "ok" if c.get("found") and c.get("hasBox") and c.get("inViewportX") else "BAD"))
+        controls.append("%s:%s" % (c.get("id"), "hidden" if c.get("found") and c.get("hidden") else "ok" if c.get("found") and c.get("hasBox") and c.get("inViewportX") else "BAD"))
     print("    home controls: " + " ".join(controls), flush=True)
     if home.get("cards"):
         c0 = home["cards"][0]

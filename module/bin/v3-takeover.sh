@@ -94,6 +94,7 @@ v3_takeover() {
     vs_check_instance
     vt_instance=$V3_INSTANCE
     lock_db
+    factory_clear
     vt_state_clear || die '目标已有模块登记、未决操作或目录异常，未执行接管'
     vt_ids_before=$(vt_db_ids) || die '数据库身份、版本异常或超分专表非空，未执行接管'
     vt_dbid=${vt_ids_before%% *}

@@ -3,6 +3,14 @@
 sql_label() { printf '%s' "$1" | tr '\t\r\n' '   ' | sed "s/'/''/g"; }
 fi_filter="type='white' AND (function IN ('boost_frame','optimize_power') OR function GLOB 'boost_frame_v3_[0-9]*' OR function GLOB 'optimize_power_v3_[0-9]*')"
 
+factory_clear() {
+    [ "$PROFILE" = xfold3pro ] || return 0
+    [ -e "$STATE_DIR/factory" ] || [ -L "$STATE_DIR/factory" ] || return 0
+    command -v v3_factory_guard >/dev/null 2>&1 || die '缺少原厂配置保护组件，未修改配置'
+    _fc_guard=$(v3_factory_guard) || die '原厂备份、数据库或未决操作有冲突，未继续写入'
+    [ "$_fc_guard" = factory_guard=clear ] || die '未收到有效原厂配置保护回执'
+}
+
 # 接管同时写入 FI 和 SR；中断时不得再用旧登记同步或清理该包。
 # 必须在持有 db.lock 时调用。单包写入只检查该包；全量操作检查所有未决项。
 takeover_clear() {
@@ -68,6 +76,7 @@ backup_one() {
 
 clean_presets() {
     lock_db
+    factory_clear
     [ "$PROFILE" != xfold3pro ] || takeover_clear "$1"
     prepare_list rw
     if [ -n "$1" ]; then
@@ -114,7 +123,7 @@ reset_gc() {
     [ "$result" = Success ] || die "未确认清空成功：$result"
     # 魔盒已按用户的二次确认重置。隔离三类旧收据，不能凭旧 ID 接管新数据。
     _reset_suffix=$(date +%s)-$$
-    for _kind in imports frame sr members; do
+    for _kind in imports frame sr members factory; do
         [ -d "$STATE_DIR/$_kind" ] || continue
         mv "$STATE_DIR/$_kind" "$STATE_DIR/$_kind-before-reset-$_reset_suffix" || die '魔盒已清空，旧登记归档失败'
     done

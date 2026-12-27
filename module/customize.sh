@@ -6,7 +6,7 @@ command -v abort >/dev/null 2>&1 || abort() { echo "! $1" >&2; exit 1; }
 . "$MODPATH/profiles/device.sh"
 select_device || abort "仅支持 PD2266、PD2337 和 PD2545/V2545A；当前型号：${DEVICE_CODE:-未知}。"
 compat_status
-_info="v3.0.1 profile=$PROFILE model=$DEVICE_CODE ROM=${ROM:-unknown} SDK=${SDK:-unknown} GC=${GC_VER:-unknown} GW=${GW_VER:-unknown} compat=$COMPAT"
+_info="v3.1.0 profile=$PROFILE model=$DEVICE_CODE ROM=${ROM:-unknown} SDK=${SDK:-unknown} GC=${GC_VER:-unknown} GW=${GW_VER:-unknown} compat=$COMPAT"
 _risk='安装不保证实际插帧，未知配置不会被强行替换。'
 _restart_note='设备可能会软重启以激活插帧模块，当前应用可能中断，请先保存工作。延迟固定为 4 秒；已有完整声明时跳过软重启。'
 ui_print "$DISPLAY_NAME · $_info"
@@ -15,9 +15,9 @@ if [ "$COMPAT" = matched ]; then
 else
     ui_print "! $COMPAT_NOTE"
 fi
-ui_print "! $_restart_note"
+ui_print "*** $_restart_note ***"
 ui_print "! $_risk"
-printf '%s install %s %s WARN: %s %s\n' "$(date '+%m-%d %H:%M:%S')" "$_info" "$COMPAT_NOTE" "$_restart_note" "$_risk" >> "$LOG" || ui_print '! 无法写入模块日志'
+printf '%s install %s %s WARN: *** %s *** %s\n' "$(date '+%m-%d %H:%M:%S')" "$_info" "$COMPAT_NOTE" "$_restart_note" "$_risk" >> "$LOG" || ui_print '! 无法写入模块日志'
 [ -s "$MODPATH/bin/gw-config.dex" ] && [ -s "$MODPATH/bin/gw-config.sh" ] || abort '缺少 GameWatch 适配器。'
 chmod 444 "$MODPATH/bin/gw-config.dex" || abort '无法设置生成器权限。'
 if [ "$PROFILE" = xfold2 ]; then
@@ -28,7 +28,7 @@ if [ "$PROFILE" = xfold2 ]; then
 else
     [ -s "$MODPATH/profiles/pd2337-db.sh" ] || abort '缺少双库后端。'
     if [ "$PROFILE" = xfold3pro ]; then
-        for _part in v3-apps v3-member v3-sr v3-takeover; do
+        for _part in v3-apps v3-member v3-sr v3-takeover v3-factory; do
             [ -s "$MODPATH/bin/$_part.sh" ] || abort "缺少组件：$_part"
         done
         ui_print '逐应用配置默认跟随原厂温控；加入魔盒和普通超分资格均需在游戏内复核。'

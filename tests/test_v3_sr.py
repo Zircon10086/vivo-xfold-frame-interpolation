@@ -37,7 +37,8 @@ def sha(path):
 
 class V3SRCase(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        desktop = Path.home() / 'Desktop'
+        tmp = tempfile.TemporaryDirectory(dir=desktop if desktop.is_dir() else None)
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.main, self.sr = self.dir / MAIN, self.dir / SR

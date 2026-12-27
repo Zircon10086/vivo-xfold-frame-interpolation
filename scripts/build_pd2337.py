@@ -1,4 +1,4 @@
-"""Build the unified module without bundling any GameWatch archive or prebuilt helper."""
+"""Build the unified module from the explicit payload list and freshly compiled helper."""
 import hashlib
 import io
 import os
@@ -9,18 +9,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'module'
-VERSION = 'v3.0.1'
-CODE = '30'
+VERSION = 'v3.1.0'
+CODE = '31'
 PACK = ROOT / 'dist' / 'v3' / f'vivo-xfold-frame-interpolation-{CODE}-{VERSION}.zip'
 FILES = '''module.prop customize.sh service.sh hotinstall.sh post-fs-data.sh uninstall.sh
-bin/vivo-memc.sh bin/gw-config.sh bin/delay.sh bin/apply.sh bin/gen-ini.sh bin/lists.sh
-bin/v3-apps.sh bin/v3-sr.sh bin/v3-member.sh bin/v3-takeover.sh
+bin/vivo-memc.sh bin/gw-config.sh bin/delay.sh bin/apply.sh bin/gen-ini.sh bin/ini-state.sh bin/lists.sh
+bin/v3-apps.sh bin/v3-sr.sh bin/v3-member.sh bin/v3-takeover.sh bin/v3-factory.sh
 profiles/device.sh profiles/pd2266-db.sh profiles/pd2337-db.sh profiles/pd2266/FrameInterConfigList.xml
 webroot/motion.js webroot/app.js webroot/index.html webroot/style.css'''.split()
-SDK = Path(os.getenv('ANDROID_SDK_ROOT') or os.getenv('ANDROID_HOME') or '.')
-JDK = os.getenv('JAVA_HOME')
-JAVA = Path(JDK) / 'bin' / ('java.exe' if os.name=='nt' else 'java') if JDK else 'java'
-JAVAC = Path(JDK) / 'bin' / ('javac.exe' if os.name=='nt' else 'javac') if JDK else 'javac'
+SDK = Path(os.getenv('ANDROID_SDK_ROOT') or os.getenv('ANDROID_HOME') or 'C:/AndroidBuild/toolchain/sdk')
+JDK = Path(os.getenv('JAVA_HOME') or 'C:/AndroidBuild/toolchain/jdk21')
+JAVA = JDK / 'bin' / ('java.exe' if os.name=='nt' else 'java')
+JAVAC = JAVA.with_name('javac.exe' if os.name=='nt' else 'javac')
 
 
 def check(condition, reason):
@@ -41,8 +41,6 @@ def dex():
         out=Path(directory)
         compile_java(out)
         platform = SDK / 'platforms' / os.getenv('XFOLD_PLATFORM','android-37.2') / 'android.jar'
-        check(platform.is_file() and (SDK/'build-tools/36.0.0/lib/d8.jar').is_file(),
-              'Check ANDROID_SDK_ROOT, XFOLD_PLATFORM and Build Tools 36.0.0')
         subprocess.run([JAVA,'-cp',SDK/'build-tools/36.0.0/lib/d8.jar','com.android.tools.r8.D8',
                         '--lib',platform,'--min-api','26','--output',out,out/'GwConfig.class'],check=True)
         blob=(out/'classes.dex').read_bytes()
@@ -55,9 +53,9 @@ def build():
     prop=dict(line.split('=',1) for line in entries['module.prop'].decode().splitlines())
     check(prop['version']==VERSION and prop['versionCode']==CODE,'unexpected module version')
     check(prop['id']=='vivo-xfold-frame-interpolation','module id changed')
-    check((VERSION + ' profile=').encode() in entries['customize.sh'],'installer version mismatch')
+    check((VERSION + ' profile=').encode() in entries['customize.sh'], 'installer version mismatch')
     html=entries['webroot/index.html']
-    check(html.index(b'src="motion.js"') < html.index(b'src="app.js"'),'UI components must load before app')
+    check(html.index(b'src="motion.js"') < html.index(b'src="app.js"'), 'UI components must load before app')
     for k,v in entries.items():
         check(not v.startswith(b'\xef\xbb\xbf') and (not k.endswith('.sh') or b'\r' not in v),f'bad encoding: {k}')
     check(b'frame_inter_support_game' not in entries['profiles/pd2266-db.sh'],'cross-profile call in Fold2')

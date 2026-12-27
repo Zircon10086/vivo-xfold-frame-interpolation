@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import time
+from pathlib import Path
 
 DEFAULT_PACKAGE = 'co.impactstd.K4'
 
@@ -54,10 +55,8 @@ def main():
     parser.add_argument('package', nargs='?', default=DEFAULT_PACKAGE)
     parser.add_argument('--serial')
     parser.add_argument('--seconds', type=int, default=45)
-    parser.add_argument('--adb', default=shutil.which('adb'))
+    parser.add_argument('--adb', default=shutil.which('adb') or str(Path.home() / 'Desktop/Tools/platform-tools/adb.exe'))
     args = parser.parse_args()
-    if not args.adb:
-        parser.error('请把 adb 加入 PATH 或用 --adb 指定路径')
     if not re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+', args.package) or not 1 <= args.seconds <= 300:
         parser.error('需要应用包名和 1–300 秒采样时间')
     adb = [args.adb] + (['-s', args.serial] if args.serial else []) + ['shell', '-T']

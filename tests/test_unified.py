@@ -156,7 +156,7 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
                 output=shell(src,self.root,**options)
                 log=(self.root/'install.log').read_text('utf8').splitlines()[-1]
                 for result in (output,log):
-                    self.assertIn('v3.0.1 profile=',result)
+                    self.assertIn('v3.1.0 profile=',result)
                     self.assertIn('compat='+('untested' if options else 'matched'),result)
                     self.assertIn(want,result)
                     self.assertIn('可能会软重启',result)

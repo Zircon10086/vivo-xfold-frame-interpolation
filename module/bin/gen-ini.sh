@@ -7,6 +7,7 @@ src=${1:-}
 out=${2:-}
 [ -n "$src" ] && [ -n "$out" ] || exit 1
 [ -r "$src" ] || exit 1
+[ "$src" -ef "$out" ] && { echo 'ERROR: source and output are the same inode' >&2; exit 1; }
 
 tmp="$out.part"
 cat "$src" > "$tmp" || { rm -f "$tmp"; exit 1; }
@@ -14,7 +15,11 @@ cat "$src" > "$tmp" || { rm -f "$tmp"; exit 1; }
 # 挂载后 configstore HAL 以 system(uid 1000) 读取，必须保证全局可读。
 chmod 644 "$tmp" || { rm -f "$tmp"; exit 1; }
 
-if ! grep -q '^\[vivo\.hardware\.game\.memc\]' "$tmp"; then
+if ! awk '
+    {sub(/\r$/, ""); sub(/[;#].*$/, ""); gsub(/[ \t]/, "")}
+    $0=="[vivo.hardware.game.memc]" {found=1}
+    END {exit !found}
+' "$tmp"; then
     printf '\n[vivo.hardware.game.memc]\nversion=nova\nsdk_version=nova\n' >> "$tmp"
 fi
 

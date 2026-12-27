@@ -228,6 +228,7 @@ db_candidates() {
 db_schema() {
     db_ready || die '游戏魔盒两个数据库尚未就绪或属主异常，请打开超级帧率页面后重试'
     lock_db
+    factory_clear
     if [ "$PROFILE" = xfold3pro ]; then takeover_clear "${1:-}" || die '存在未决接管操作，未修改插帧配置'; fi
     db_candidates
     _cols=$(read_db "$FRAME_DB" "SELECT name FROM pragma_table_info('frame_inter_support_game');") || die '无法读取插帧表结构'

@@ -14,10 +14,12 @@ class Declaration(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root/'bin').mkdir()
         (self.root/'bin/gen-ini.sh').write_bytes(script('bin/gen-ini.sh').encode())
+        (self.root/'bin/ini-state.sh').write_bytes(script('bin/ini-state.sh').encode())
         (self.root/'bin/vivo-memc.sh').write_bytes(b'echo sync >> calls\n')
         self.ini = self.root/'visible.ini'
         self.calls = self.root/'calls'
         self.calls.touch()
+        (self.root/'mountinfo').touch()
         self.mock = '''
 readlink(){ echo same; }
 getprop(){ echo 1; }
@@ -25,17 +27,60 @@ pidof(){ if [ -e server_changed ]; then echo 35; else echo 34; fi; }
 setprop(){ echo "$*" >> calls; }
 flock(){ test "$1" = -x && test "$2" = 0; }
 chcon(){ :; }
-mount(){ echo mount >> calls; ln -f "$2" "$3"; echo "id $3 entry" > mountinfo; }
+mount(){ echo mount >> calls; ln -f "$2" "$3"; _mid=$(awk '$1+0>m {m=$1+0} END {print m+1}' mountinfo); echo "$_mid 30 0:1 / $3 rw - ext4 /dev/mock rw" >> mountinfo; }
 umount(){ echo unexpected_umount >> calls; return 1; }
 sleep(){ echo "$1" >> sleeps; if [ "$1" = 4 ] && [ "$REPLACE" = yes ]; then touch server_changed; fi; }
-MODDIR=.; STATE_DIR=state; DB=first.db; FRAME_DB=second.db
-echo x > "$DB"; echo x > "$FRAME_DB"; touch mountinfo
+MODDIR=.; STATE_DIR=state; DB=first.db; FRAME_DB=second.db; INI_MOUNTINFO="$PWD/mountinfo"
+echo x > "$DB"; echo x > "$FRAME_DB"
 '''
 
-    def execute(self,mode='--zygote-now',pro=False,changed=False,ok=True):
-        body=script('bin/apply.sh');body=body[body.index('LOG='):].replace('/data/local/tmp/vivo-xfold-fi.log','apply.log').replace('/vendor/etc/vivo_config.ini','visible.ini').replace('/proc/self/mountinfo','mountinfo')
-        source=script('profiles/device.sh')+self.mock+'\nset -- '+mode+' 8\n(\n'+body.replace('exit 0','wait; exit 0')+'\n)\n'
+    def status(self):
+        source=script('profiles/device.sh')+self.mock+'\n. ./bin/ini-state.sh\nDST_INI=visible.ini; INI_DST=$DST_INI\nini_status\n'
+        return shell(source,self.root)
+
+    def execute(self,mode='--zygote-now',pro=False,changed=False,ok=True,token=None):
+        body=script('bin/apply.sh');body=body[body.index('LOG='):].replace('/data/local/tmp/vivo-xfold-fi.log','apply.log').replace('DST_INI=/vendor/etc/vivo_config.ini','DST_INI=visible.ini')
+        args=mode+' 4'+(' --token '+token if token else '')
+        source=script('profiles/device.sh')+self.mock+'\nset -- '+args+'\n(\n'+body.replace('exit 0','wait; exit 0')+'\n)\n'
         return shell(source,self.root,ok,PROFILE='xfold3pro' if pro else 'xfold2',REPLACE='yes' if changed else 'no')
+
+    def test_foreign_mount_requires_confirmation_and_ready_is_untouched(self):
+        original=b'[stock]\nx=y\n'
+        self.ini.write_bytes(original)
+        (self.root/'mountinfo').write_text('41 30 0:1 / visible.ini rw - ext4 /dev/other rw\n')
+        self.execute(ok=False)
+        self.assertEqual(self.calls.read_bytes(),b'')
+        self.assertEqual(self.ini.read_bytes(),original)
+        self.ini.write_bytes(READY.encode())
+        self.assertIn('ini_mount=foreign',self.status())
+        self.execute(ok=False)
+        token=next(line.split('=',1)[1] for line in self.status().splitlines() if line.startswith('ini_token='))
+        self.assertIn('declaration=ready',self.execute(token=token))
+        self.assertEqual(self.calls.read_bytes(),b'')
+
+    def test_confirmed_foreign_mount_copies_full_visible_ini_once(self):
+        original=b'[stock]\nx=y\n[another]\na=b\n'
+        self.ini.write_bytes(original)
+        (self.root/'mountinfo').write_text('41 30 0:1 / visible.ini rw - ext4 /dev/other rw\n')
+        token=next(line.split('=',1)[1] for line in self.status().splitlines() if line.startswith('ini_token='))
+        self.assertIn('ini_mount=foreign',self.status())
+        self.assertIn('declaration=added',self.execute(token=token))
+        expected=original+b'\n[vivo.hardware.game.memc]\nversion=nova\nsdk_version=nova\n'
+        self.assertEqual(self.ini.read_bytes(),expected)
+        self.assertEqual(self.calls.read_text().splitlines(),['mount','ctl.restart vivo-configstore-hal-1-0','ctl.restart zygote'])
+        self.assertIn('ini_mount=own',self.status())
+        self.execute()
+        self.assertEqual(self.calls.read_text().splitlines().count('mount'),1)
+        self.assertEqual(self.calls.read_text().splitlines().count('ctl.restart zygote'),1)
+
+    def test_confirmed_foreign_token_is_bound_to_bytes_and_mount_record(self):
+        self.ini.write_bytes(b'[stock]\nx=y\n')
+        (self.root/'mountinfo').write_text('41 30 0:1 / visible.ini rw - ext4 /dev/other rw\n')
+        token=next(line.split('=',1)[1] for line in self.status().splitlines() if line.startswith('ini_token='))
+        self.ini.write_bytes(b'[stock]\nx=changed\n')
+        self.execute(token=token,ok=False)
+        self.assertEqual(self.calls.read_bytes(),b'')
+        self.assertEqual(self.ini.read_bytes(),b'[stock]\nx=changed\n')
 
     def test_ready_skip_all_entries(self):
         self.ini.write_bytes(READY.encode())
@@ -52,7 +97,7 @@ echo x > "$DB"; echo x > "$FRAME_DB"; touch mountinfo
     def test_auto_runs_without_gamecube_db(self):
         self.ini.write_bytes(READY.encode())
         (self.root/'bin/gw-config.sh').write_bytes(b'echo "gw:$1" >> calls\n')
-        self.mock=self.mock.replace('echo x > "$DB"; echo x > "$FRAME_DB"; ', '')
+        self.mock=self.mock.replace('echo x > "$DB"; echo x > "$FRAME_DB"', '')
         self.execute(pro=True)
         self.assertEqual(self.calls.read_text().splitlines(),['gw:start'])
 

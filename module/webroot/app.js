@@ -5,6 +5,7 @@
   const $ = id => document.getElementById(id);
   const text = (id, value) => { $(id).textContent = value; };
   const pkgOK = p => /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/.test(p);
+  const tokenOK = p => /^[0-9a-f]{64}$/.test(p || '');
   const pro = () => ['xfold3pro','xfold6'].includes(status.profile);
   const v3on = () => status.v3 === '1';
   const CAMERA = 'com.android.camera';
@@ -70,7 +71,14 @@
     $('btnRefresh').disabled = pending > 0;
     $('importCard').disabled = notReady || missing || !knownList;
     for (const id of ['btnRestartGc','btnPrune','btnResetGc']) $(id).disabled = notReady;
-    $('btnReapply').disabled = notReady || status.ini !== '0';
+    $('btnReapply').disabled = notReady || status.ini !== '0' || status.ini_mount==='unknown';
+    const factory=v3on() && Object.hasOwn(status,'factory_state');
+    $('factoryArea').hidden=!factory;
+    $('btnPrune').hidden=factory;
+    $('btnFactoryPrepare').hidden=!factory || !['needs-confirm','restored'].includes(status.factory_state);
+    $('btnFactoryPrepare').disabled=notReady || !factory || !tokenOK(status.factory_token);
+    $('btnFactoryRestore').hidden=!factory || status.factory_state!=='active';
+    $('btnFactoryRestore').disabled=notReady || !factory || status.factory_state!=='active' || !tokenOK(status.factory_token);
     if (detail && games.has(detail.pkg)) paintDetail();
   }
 
@@ -90,6 +98,16 @@
       guide = pro() && s.frame_count === '0' ? '已有应用配置，但插帧专表为空。模块加载时会自动校准；仍异常请保留加载日志。' : '请在游戏侧栏选择「提升帧率」或「优化功耗」。实际效果以游戏画面为准。';
     }
     text('capBadge', title); text('guide', guide);
+    $('mountNote').hidden=!['foreign','unknown'].includes(s.ini_mount);
+    text('mountNote',s.ini_mount==='foreign' ? (s.declaration==='ready' ? '检测到其他挂载；现有完整配置已包含插帧声明，无需改写或重启。' :
+      '检测到其他配置挂载。继续应用前需要确认，将保留当前全文并在末尾追加插帧声明。') :
+      '无法核实配置挂载来源，暂不自动应用能力。请保留日志并核查冲突模块。');
+    text('factoryInfo',({
+      'needs-confirm':'首次使用需确认原厂规则处理范围。未处理时，原厂规则可能覆盖导入效果。',
+      active:'模块模式已启用；原厂插帧/超分已备份。恢复将撤回重叠模块配置，保留其他导入。',
+      restored:'已恢复原厂配置。本次不会自动再次清理，需要时可手动启用模块模式。',
+      conflict:'原厂备份或数据库状态有冲突，已停止批量处理。请核对备份及日志，不要清除标记。'
+    })[s.factory_state] || '当前设备没有原厂配置管理状态。');
     $('capBadge').className = 'badge ' + (s.ini === '1' ? 'badge-ok' : s.ini === '0' ? 'badge-bad' : 'badge-unknown');
     const display = v => !v || v === 'null' ? '未上报' : v;
     text('stIni', s.ini === '1' ? '已声明' : s.ini === '0' ? '未声明' : '未知');
@@ -205,6 +223,71 @@
     await refreshGames();
   }
 
+  function parseFields(out) {
+    const fields=Object.create(null);
+    for (const line of out.split('\n')) {
+      const at=line.indexOf('=');
+      if(at>0) {
+        const key=line.slice(0,at);
+        if (Object.hasOwn(fields,key)) throw new Error('回读字段重复，请刷新核实');
+        fields[key]=line.slice(at+1);
+      }
+    }
+    return fields;
+  }
+
+  async function changeFactory(action) {
+    if (!v3on()) throw new Error('当前设备不支持批量原厂配置管理');
+    const current=parseFields(await runRaw('factory-status'));
+    const prepare=action==='prepare', expected=prepare ? 'active' : 'restored';
+    Object.assign(status,current);renderStatus();
+    const allowed=prepare ? ['needs-confirm','restored'] : ['active'];
+    if (!allowed.includes(current.factory_state) || !tokenOK(current.factory_token) || !/^\d+$/.test(current.factory_rows || '')) {
+      throw new Error('原厂配置状态已变化或存在冲突，请刷新并核对备份。');
+    }
+    const title=prepare?'备份原厂并启用模块配置':'恢复原厂配置';
+    const scope=prepare ?
+      '将备份并移除这台 X Fold3 Pro 的全部原厂插帧、节能和超分规则及其关联（含相关黑名单、通配和渠道规则、专表）。未导入模块的游戏也会暂时失去原厂资格。保留已核实的模块配置、魔盒成员、用户历史、光效和其他功能。' :
+      '将从本机备份恢复原厂插帧/超分规则及其关联，撤回与原厂范围重叠的模块配置及收据。没有原厂配置的模块新增应用保留。不会恢复旧的成员库或用户历史。';
+    const count='\n\n本次待核对配置及关联记录数：'+current.factory_rows;
+    if (!await ask(title,scope+count,'确认并执行',scope+'\n\n执行前将生成并校验备份。若数据库、安装身份或配置在确认后变化，会拒绝继续。请确认已退出游戏并保留备份。')) return false;
+    let out;
+    try { out=await runRaw('factory-'+action+' '+current.factory_token+' --confirmed'); }
+    finally { await refresh(); }
+    const receipt=parseFields(out);
+    if (receipt.factory!=='verified' || receipt.action!==action || !receipt.backup || status.factory_state!==expected) {
+      throw new Error('未确认原厂配置处理结果，请保留备份核对。\n'+out);
+    }
+    await ask('处理完成','配置已回读。请重新进入游戏核对侧栏。\n\n备份位置\n'+receipt.backup);
+    return true;
+  }
+
+  async function confirmCapability() {
+    const current=parseFields(await runRaw('ini-status'));
+    Object.assign(status,current);renderStatus();
+    if (current.ini_mount==='unknown' || !tokenOK(current.ini_token)) throw new Error('无法核实挂载来源，未继续应用能力。');
+    const foreign=current.ini_mount==='foreign';
+    if (current.declaration==='ready' && !foreign) { toast('当前配置已有完整插帧声明，无需更改。'); return; }
+    if (!['missing','ready'].includes(current.declaration)) throw new Error('现有插帧段不完整或重复，未追加同名配置。请核对日志。');
+    const alreadyReady=current.declaration==='ready';
+    const explain=(foreign?'检测到其他模块或系统叠加的 vivo_config 配置。':'当前配置缺少游戏插帧声明。')+
+      '\n\n'+(alreadyReady?'当前文件已有完整声明，继续仅重新核对后保留该挂载，不改写或重启。':'将以当前可见完整文件为基础，仅在末尾追加缺失的游戏插帧段。')+
+      '不卸载或修改下层模块。\n当前大小：'+(current.ini_bytes || '未知')+' 字节\n配置摘要：'+(current.ini_sha || current.ini_token).slice(0,16)+
+      (alreadyReady?'':'\n\n新增声明后可能立即重载系统界面，当前应用会中断，请保存工作。');
+    if (!await ask(foreign?'检测到配置挂载冲突':'应用插帧能力',explain,'继续应用',explain+'\n\n确认当前其他模块配置可与插帧共存并继续？')) return;
+    let out;
+    try { out=await runRaw('reapply-cap '+current.ini_token); }
+    finally { await refreshStatus(); }
+    if (status.ini!=='1') throw new Error('未确认新增声明生效，请核对挂载与日志。\n'+out);
+    toast(out || (alreadyReady?'已核对现有插帧声明，未改写挂载。':'已确认插帧声明'));
+  }
+
+  async function startup() {
+    await refresh(true);
+    if (status.ini_mount==='foreign') await confirmCapability();
+    if (v3on() && status.factory_state==='needs-confirm') await changeFactory('prepare');
+  }
+
   function append(parent, tag, value, cls) {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -228,7 +311,7 @@
     append(info,'div',label,game ? 'game-name' : 'cand-label').title = label;
     if (pkg !== label) append(info,'div',pkg,game ? 'game-pkg' : 'cand-pkg').title = pkg;
     if (game) {
-      if (game.flags.includes('preset')) append(info,'span','原厂预置','tag');
+      if (game.flags.includes('preset')) append(info,'span','原厂配置 · 尚未启用模块','tag');
       if (v3on() && game.link === 'conflict') append(info,'span','记录冲突','tag tag-bad');
       else if (v3on() && game.monitor === 'active') append(info,'span','插帧请求匹配','tag');
       const sum = append(item,'div','','game-summary');
@@ -271,7 +354,8 @@
         const btn = append(item,'button', reimport ? '重新导入' : '导入','btn btn-sm');
         btn.onclick = () => {
           if (pending || !knownList) return;
-          if (games.has(pkg) && !reimport) return;
+            if (games.has(pkg) && !reimport) return;
+            if (v3on() && status.factory_state==='conflict') { toast('原厂备份或数据库冲突，未导入'); return; }
           const wantJoin = v3on() && $('joinMember').checked;
           btn.disabled = true;
           return enqueue(reimport ? '重新导入 ' + label : '导入 ' + label, async () => {
@@ -378,8 +462,8 @@
     text('saveState',message);
   }
   function eligiblePreset(game) {
-    return game.flags.includes('preset') && !game.flags.includes('managed') && game.pkg!==CAMERA && !isSystem(game.pkg) &&
-      game.link !== 'conflict' && status.sr_path === 'dimension' && ['off','vendor'].includes(game.sr);
+    return game.flags.includes('preset') && !game.flags.includes('managed') &&
+      ['needs-confirm','restored'].includes(status.factory_state) && tokenOK(status.factory_token);
   }
   function setSwitch(id,on,locked,reason,other) {
     const button=$(id+'Btn');
@@ -581,25 +665,8 @@
   $('takeoverBtn').onclick=async()=>{
     const d=detail, g=d && games.get(d.pkg);
     if (!g || pending || $('takeoverBtn').disabled || !eligiblePreset(g)) return;
-    const who=g.label+'\n'+g.pkg;
-    const scope=g.sr==='vendor' ? '替换该应用的原厂插帧和普通超分配置及对应关联规则。' : '替换该应用的原厂插帧配置及对应关联规则。超分默认关闭。';
-    if (!await ask('移除原厂配置并启用模块配置',who+'\n\n'+scope+'先备份并校验，再写入模块默认档位。不会改变魔盒成员或其他应用。','备份并接管',
-      who+'\n\n'+scope+'本模块不提供恢复原厂配置功能。移除模块配置也不会恢复原厂值，确定继续？')) return;
-    if (pending || detail!==d || games.get(d.pkg)!==g) return;
-    return enqueue('备份并接管',async()=>{
-      let out;
-      try { out=await runRaw('takeover '+d.pkg+' --confirmed '+g.sr); }
-      finally { await refreshGames(); await refreshStatus(); }
-      const current=games.get(d.pkg), backup=out.match(/^backup=(\S+)$/m)?.[1];
-      const expected=g.sr==='vendor' ? 'owned' : 'off';
-      if (!/^takeover=verified$/m.test(out) || !backup || !out.split('\n').includes('sr='+expected) ||
-        !current || !current.flags.includes('managed') || current.flags.includes('preset') || current.link==='conflict' ||
-        current.enabled!=='on' || current.boost!=='60-120' || current.power!=='on' || current.thermal!=='stock' || current.sr!==expected) {
-        throw new Error('接管回读未确认。请核对备份和当前记录，勿重复接管。\n'+out);
-      }
-      saveState(d,'saved','已接管 · 原厂配置已备份');
-      return '已接管。备份：'+backup;
-    });
+    await detailPage.close();
+    return enqueue('处理原厂配置',()=>changeFactory('prepare'));
   };
 
   $('importCard').onclick = openImport;
@@ -615,9 +682,9 @@
   action('btnRestartGc','重启游戏助手','游戏侧栏会暂时关闭，重新进入游戏后请核对侧栏。','重启',async () => {
     await runRaw('restart-gc'); await refreshStatus(); return '已请求停止游戏助手，请重新进入游戏核对侧栏。';
   });
-  action('btnReapply','重新应用能力','检测到能力声明缺失。若复查时仍缺失，将补齐声明并软重启，当前应用可能中断。请先保存工作。','重新应用',async () => {
-    const out = await runRaw('reapply-cap'); await refreshStatus(); return out || '已检查声明状态';
-  });
+  $('btnReapply').onclick=()=>{if (pending || $('btnReapply').disabled) return;return enqueue('检查配置挂载',confirmCapability);};
+  $('btnFactoryPrepare').onclick=()=>{if (pending || $('btnFactoryPrepare').disabled) return;return enqueue('备份原厂配置',()=>changeFactory('prepare'));};
+  $('btnFactoryRestore').onclick=()=>{if (pending || $('btnFactoryRestore').disabled) return;return enqueue('恢复原厂配置',()=>changeFactory('restore'));};
   action('btnPrune','清理未安装的预置游戏','只清理未安装游戏的插帧配置，执行前会备份。不会卸载应用或清空游戏助手设置。','确认清理',async () => {
     const out = await runRaw('prune --confirmed'); await refresh();
     await ask('清理结果',out || '命令已返回，未提供清理数量。请检查名单。');
@@ -629,5 +696,5 @@
     await ask('清空命令已返回',(out ? out + '\n\n' : '') + '请手动重新打开游戏魔盒完成初始化，再返回此页刷新。');
   },'即将清空全部游戏魔盒数据，而非只清理未安装游戏。导入名单、游戏助手列表和设置都将丢失，需重新配置。');
   if (typeof ksu !== 'undefined' && typeof ksu.fullScreen === 'function') { try { ksu.fullScreen(false); } catch (_) {} }
-  enqueue('读取设备',()=>refresh(true));
+  enqueue('读取设备',startup);
 })();

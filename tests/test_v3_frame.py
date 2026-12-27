@@ -29,7 +29,8 @@ POWER_ON = [{'a': 60, 'b': 30, 'c': 60}]
 
 class ConfigureCase(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        desktop = Path.home() / 'Desktop'
+        tmp = tempfile.TemporaryDirectory(dir=desktop if desktop.is_dir() else None)
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.main, self.fi = self.dir / DB, self.dir / FI

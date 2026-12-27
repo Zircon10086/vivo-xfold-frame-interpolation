@@ -16,6 +16,7 @@ if [ "$PROFILE" = xfold3pro ]; then
     . "$MODDIR/bin/v3-member.sh" || exit 1
     . "$MODDIR/bin/v3-sr.sh" || exit 1
     . "$MODDIR/bin/v3-apps.sh" || exit 1
+    . "$MODDIR/bin/v3-factory.sh" || exit 1
 fi
 
 check_pkg() {
@@ -37,6 +38,7 @@ status() {
     _ini=$(declaration_state /proc/1/root/vendor/etc/vivo_config.ini)
     case "$_ini" in ready) echo ini=1 ;; missing) echo ini=0 ;; *) echo ini=unknown ;; esac
     echo "declaration=$_ini"
+    sh "$MODDIR/bin/ini-state.sh" status || echo ini_mount=unknown
     echo "req=$(settings get system gamecube_frame_interpolation 2>/dev/null)"
     echo "eff=$(settings get system gamecube_memc_effective 2>/dev/null)"
     echo "gc_pid=$(pidof "$GC" 2>/dev/null)"
@@ -48,6 +50,7 @@ status() {
         echo "sr_path=$(v3_display_path)"
         echo "nova_memc=$(settings get system nova_memc_status 2>/dev/null)"
         echo "nova_sr=$(settings get system nova_sr_status 2>/dev/null)"
+        (v3_factory_status) || echo factory_state=conflict
     else
         echo v3=0
     fi
@@ -59,6 +62,18 @@ status() {
     else
         echo frame_count=pending
     fi
+}
+
+# Initial consent does not authorize a write during an active game. Sample again
+# immediately before a factory transaction through the optional backend hook.
+factory_idle_check() {
+    [ "$(am get-current-user 2>/dev/null)" = 0 ] || die '请切回主用户后操作原厂配置'
+    _fic_before=
+    for _fic_pass in 1 2; do
+        entry_session "$_fic_pass" || die '游戏运行中或无法确认空闲，请退出游戏后重试'
+        if [ "$_fic_pass" = 1 ]; then _fic_before=$_es_snapshot
+        else [ "$_fic_before" = "$_es_snapshot" ] || die '游戏状态发生变化，未修改原厂配置'; fi
+    done
 }
 
 # Already validated the package and installation. Return just this app in the
@@ -83,6 +98,21 @@ case "$cmd" in
         webui_entry_stop || :
         status entry-probed; exit $? ;;
     status) status; exit $? ;;
+    ini-status)
+        [ "$#" -eq 1 ] || die '参数数量不符'
+        exec sh "$MODDIR/bin/ini-state.sh" status ;;
+    factory-status|factory-prepare|factory-restore)
+        [ "$PROFILE" = xfold3pro ] && v3_compatible || die '此设备或用户不支持批量原厂配置管理'
+        case "$cmd:$#" in
+            factory-status:1) v3_factory_status ;;
+            factory-prepare:3|factory-restore:3)
+                [ "$3" = --confirmed ] || die '请先完成两次范围确认'
+                case "$2" in ''|*[!0-9a-f]*) die '原厂配置确认令牌无效' ;; esac
+                [ "${#2}" -eq 64 ] || die '原厂配置确认令牌长度不符'
+                factory_idle_check
+                if [ "$cmd" = factory-prepare ]; then v3_factory_prepare "$2"; else v3_factory_restore "$2"; fi ;;
+            *) die '参数数量不符' ;;
+        esac ;;
     gw-auto) exec sh "$MODDIR/bin/gw-config.sh" start ;;
     sync-frame)
         [ "$PROFILE" != xfold2 ] && nova_supported || die '此机型没有匹配的双库适配'
@@ -145,7 +175,13 @@ case "$cmd" in
         nova_supported || die '未确认此机型支持，禁止清理'
         if [ "$cmd" = prune ]; then clean_presets ''; else reset_gc; fi ;;
     restart-gc) am force-stop "$GC" || die '停止游戏助手失败'; echo '已停止，请重新打开游戏魔盒' ;;
-    reapply-cap) cmd_reapply ;;
+    reapply-cap)
+        [ "$#" -le 2 ] || die '参数数量不符'
+        if [ "$#" -eq 2 ]; then
+            case "$2" in ''|*[!0-9a-f]*) die '挂载确认令牌无效' ;; esac
+            [ "${#2}" -eq 64 ] || die '挂载确认令牌长度不符'
+        fi
+        cmd_reapply "${2:-}" ;;
     get-delay) read_delay ;;
     *) die "不支持的命令：$cmd" ;;
 esac

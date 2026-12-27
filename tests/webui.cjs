@@ -129,7 +129,7 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
   const pre=await start({},game+' preset');
   const card=pre.n.gameList.children[0];
   assert.equal(card.children.length,3);
-  assert.deepEqual(card.children[0].children.map(c=>c.textContent),['Test','app.test','原厂预置']);
+  assert.deepEqual(card.children[0].children.map(c=>c.textContent),['Test','app.test','原厂配置 · 尚未启用模块']);
   const del=btn(card.children[2],'移除');
   let request=del.onclick();pre.n.dlgOk.onclick();assert.match(pre.n.dlgBody.textContent,/厂商预置/);pre.n.dlgCancel.onclick();await request;assert.deepEqual(pre.calls,['entry-status','games']);
   request=del.onclick();pre.n.dlgOk.onclick();pre.n.dlgOk.onclick();await request;assert(pre.calls.includes('remove-preset app.test'));assert(!pre.calls.includes('remove app.test'));
@@ -153,7 +153,7 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
   }
   const absent=await start({ini:'0'},game,{ 'reapply-cap':[0,'已声明插帧能力，无需软重启'] });
   assert(!absent.n.btnReapply.disabled);
-  const reapply=absent.n.btnReapply.onclick();absent.n.dlgOk.onclick();await reapply;
+  const reapply=absent.n.btnReapply.onclick();if(!absent.n.mask.hidden) absent.n.dlgOk.onclick();await reapply;
   assert(absent.calls.includes('reapply-cap'));assert.match(absent.n.toast.textContent,/无需软重启/);
   assert(html.includes('class="bar"') && html.includes('class="card status-card"') && html.includes('class="card import-card"'));
   assert.match(html,/<input id="joinMember"[^>]*checked/);

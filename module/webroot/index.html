@@ -35,6 +35,7 @@
       <button class="btn btn-sm" id="btnRefresh">刷新</button>
     </div>
     <p class="hint" id="guide" aria-live="polite"></p>
+    <p class="hint" id="mountNote" hidden></p>
   </section>
   <button type="button" class="card import-card" id="importCard" disabled>
     <span class="import-main">
@@ -56,9 +57,14 @@
       <li>进入管理器时，若设备空闲，只尝试停止游戏助手一次；游戏中会跳过。手动刷新不会停止助手。</li>
       <li>配置未更新时，可在离开游戏后点「重启游戏助手」，再进入游戏核对。系统应用不一定支持游戏侧栏。</li>
     </ul>
+    <div id="factoryArea" hidden>
+      <p class="hint" id="factoryInfo" aria-live="polite"></p>
+      <button class="btn btn-sm btn-danger-ghost" id="btnFactoryPrepare" disabled>备份原厂并启用模块配置</button>
+      <button class="btn btn-sm btn-danger-ghost" id="btnFactoryRestore" disabled>恢复原厂配置</button>
+    </div>
     <button class="btn btn-sm btn-danger-ghost" id="btnPrune" disabled>清理未安装的预置游戏</button>
     <button class="btn btn-sm btn-danger-ghost" id="btnResetGc" disabled>恢复游戏魔盒初始设置</button>
-    <p class="hint">清理预置前会备份。恢复初始设置会清空游戏魔盒全部数据，包括游戏助手名单和其他设置。</p>
+    <p class="hint">原厂配置与游戏魔盒数据重置是不同操作。恢复原厂会撤回与备份重叠的模块插帧/超分，保留其他导入。恢复游戏魔盒初始设置会清空全部魔盒数据。</p>
   </section>
 </main>
 </div>
@@ -92,8 +98,8 @@
       <div class="detail-pkg" id="detailPkg"></div>
     </div>
     <div id="takeoverArea" class="detail-block takeover" hidden>
-      <p class="hint">接管后将使用模块配置。请先核对应用和要移除的原厂配置。</p>
-      <button type="button" class="btn btn-primary" id="takeoverBtn" hidden>移除原厂配置并启用模块配置</button>
+      <p class="hint">当前仍有原厂规则，不能把原厂预置当作模块导入。可先在全局备份并启用模块模式，再重新导入此应用。</p>
+      <button type="button" class="btn btn-primary" id="takeoverBtn" hidden>备份原厂并启用模块配置</button>
     </div>
     <div id="detailFI" class="detail-block">
       <div class="feature-head">

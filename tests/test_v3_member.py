@@ -17,7 +17,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'module'
-SDK = Path(os.getenv('ANDROID_SDK_ROOT') or os.getenv('ANDROID_HOME') or '.') / 'platform-tools'
+SDK = Path(r'C:\AndroidBuild\toolchain\sdk\platform-tools')
 ENV = dict(os.environ, MSYS2_ARG_CONV_EXCL='*', LC_ALL='C.UTF-8')
 if not shutil.which('sqlite3') and (SDK / 'sqlite3.exe').exists():
     ENV['PATH'] = str(SDK) + os.pathsep + ENV['PATH']
@@ -91,7 +91,8 @@ def shell(source, cwd, ok=True, env=None):
 
 class MemberCase(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        desktop = Path.home() / 'Desktop'
+        tmp = tempfile.TemporaryDirectory(dir=desktop if desktop.is_dir() else None)
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.db = self.dir / 'game_cube.db'

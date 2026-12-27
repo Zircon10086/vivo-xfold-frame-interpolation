@@ -3,7 +3,7 @@
 schemaVersion: 1
 id: vivo-xfold-frame-interpolation
 name: vivo X Fold 游戏插帧
-summary: X Fold2 / X Fold3 Pro 游戏插帧；匹配的 X Fold3 Pro 可逐应用调档、设置插帧温控和普通超分资格。X Fold6 实验性适配
+summary: X Fold2 / X Fold3 Pro 游戏插帧；PD2337 支持 OEM 插帧/普通超分首次快照清理与恢复，尚待真机验证。X Fold6 实验性适配
 description: docs/store/description.md
 license: AGPL-3.0-or-later
 homepage: https://github.com/Zircon10086/vivo-xfold-frame-interpolation
