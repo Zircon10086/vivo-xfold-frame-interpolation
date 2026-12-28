@@ -4,6 +4,7 @@
 
 > [!CAUTION]
 > **本项目采用 GNU AGPL-3.0 协议开源：任何二次分发、修改部署（含提供在线/网络服务）或引用本项目代码的程序，均必须同样以 AGPL-3.0 协议开放完整源代码，严禁闭源商用。否则授权自动终止，将直接构成未经许可的著作权侵权！**
+
 为 vivo X Fold2 和 X Fold3 Pro 的游戏侧栏补充插帧选项。通过 KernelSU 模块管理应用名单，进入游戏后再选择原始帧率、提升帧率（默认 60 → 120）或优化功耗（30 → 60）。不需要 LSPosed，也不会强制开启所有应用的插帧。
 
 **2026-12-20：X Fold3 Pro 首包《绝区零》实测正常，四秒版已通过用户复测并[正式发布至 GitHub](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/tag/v2.0.0)。** 模块 ID `vivo-xfold-frame-interpolation`，两包均为 `v2.0.0` / Code `22`，仅 `dist/retest/` 的四秒版为正式附件。详见 [GitHub 发布记录](GITHUB-PLAN-v2.0.0.md)。
