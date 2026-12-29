@@ -1,5 +1,6 @@
 """PD2337 factory mode regression using the real shell backend and SQLite CLI."""
 from contextlib import closing
+import hashlib
 from pathlib import Path
 import shlex
 import sqlite3
@@ -118,7 +119,8 @@ esac
         self.assertIn('action=prepare', prepared)
         active = self.fields(self.factory_cli('status'))
         self.assertEqual(active['factory_state'], 'active')
-        self.assertEqual(active['factory_rows'], '0')
+        self.assertEqual(active['factory_rows'], status['factory_rows'])
+        self.assertEqual(active['factory_revoke_rows'], '0')
         before_repeat_prepare = self.capture()
         self.factory_cli('prepare', active['factory_token'], ok=False)
         self.assertEqual(before_repeat_prepare, self.capture())
@@ -138,7 +140,12 @@ esac
         overlap_module_ids = {r[0] for r in self.capture()['game_dimen']
                               if r[3] == OEM and r[0] not in original_game_ids}
         self.assertTrue(overlap_module_ids)
-        restored = self.factory_cli('restore', active['factory_token'])
+        confirm = self.fields(self.factory_cli('status'))
+        self.assertEqual(confirm['factory_revoke_rows'], '6')
+        self.assertNotEqual(confirm['factory_token'],active['factory_token'])
+        self.factory_cli('restore',active['factory_token'],ok=False)
+        self.assertFalse((self.state/'factory/.pending').exists())
+        restored = self.factory_cli('restore', confirm['factory_token'])
         self.assertIn('action=restore', restored)
         after = self.capture()
         original_by_id = {r[0]: r for r in before['game_dimen']}
@@ -170,6 +177,149 @@ esac
         self.assertIn('token 已变化', out)
         self.assertFalse((self.state/'factory'/'backups').exists())
 
+    def test_null_package_and_nul_inside_text_are_not_ignored(self):
+        gid=self.add_factory_row(None,'boost_frame',assoc=True)
+        q='UPDATE game_dimen SET label=? WHERE game_id=?'
+        query(self.root/MAIN,q,('OEM\0A',gid))
+        first=self.fields(self.factory_cli('status'))
+        query(self.root/MAIN,q,('OEM\0B',gid))
+        second=self.fields(self.factory_cli('status'))
+        self.assertNotEqual(first['factory_token'],second['factory_token'])
+        self.factory_cli('prepare',first['factory_token'],ok=False)
+        self.assertFalse((self.state/'factory').exists())
+        before=self.capture()
+        self.factory_cli('prepare',second['factory_token'])
+        self.assertFalse(query(self.root/MAIN,'SELECT 1 FROM game_dimen WHERE game_id=?',(gid,)))
+        current=self.fields(self.factory_cli('status'))
+        self.assertEqual(current['factory_rows'],second['factory_rows'])
+        self.factory_cli('restore',current['factory_token'])
+        self.assertEqual(self.capture(),before)
+
+    def test_abort_before_intent_if_confirmed_overlap_installation_changes(self):
+        first=self.fields(self.factory_cli('status'))
+        self.factory_cli('prepare',first['factory_token'])
+        self.run_cli('add',OEM,'overlap')
+        st=self.fields(self.factory_cli('status'))
+        before=self.capture()
+        self.factory_cli('restore',st['factory_token'],ok=False,TEST_SECOND='58')
+        self.assertFalse((self.state/'factory/.pending').exists())
+        self.assertTrue((self.state/'imports'/OEM).is_file())
+        self.assertEqual(before,self.capture())
+
+    def test_backup_change_is_not_merely_oem_refill(self):
+        first=self.fields(self.factory_cli('status'))
+        result=self.fields(self.factory_cli('prepare',first['factory_token']))
+        self.add_factory_row('org.test.unrelated','optimize_power')
+        owner=self.root/result['backup']/'ownership.txt'
+        owner.write_bytes(owner.read_bytes()+b'keep_pkgs=\n')
+        before=self.capture()
+        rejected=self.fields(self.factory_cli('status',ok=False))
+        self.assertEqual((rejected['factory_state'],rejected['factory_reason']),('conflict','backup'))
+        self.run_cli('add',MODULE_ONLY,'must not write',ok=False)
+        self.assertEqual(before,self.capture())
+
+    def test_failed_producer_on_restore_never_commits_or_discards_ownership(self):
+        first=self.fields(self.factory_cli('status'))
+        self.factory_cli('prepare',first['factory_token'])
+        st=self.fields(self.factory_cli('status')); before=self.capture()
+        f=self.root/'bin/v3-factory.sh';s=f.read_text('utf8');needle='vf_stream_snapshot "$3" pre;'
+        self.assertEqual(s.count(needle),1)
+        f.write_bytes(s.replace(needle,'false;').encode())
+        self.factory_cli('restore',st['factory_token'],ok=False)
+        self.assertEqual(before,self.capture())
+        self.assertTrue((self.state/'imports'/P).is_file())
+        self.assertTrue((self.state/'factory/.pending').is_file())
+        self.assertEqual(self.fields(self.factory_cli('status',ok=False))['factory_reason'],'pending')
+
+    def test_android_external_printf_large_snapshot_and_private_backup_round_trip(self):
+        # Android runs /system/bin/printf. Bash builtins alone mask E2BIG.
+        # The writer runs as uid 1000 and must never open a private backup.
+        self.prelude += r'''
+printf(){
+    local value
+    for value in "$@"; do
+        if (( ${#value} >= 131072 )); then echo oversize >> arg-error; return 126; fi
+    done
+    builtin printf "$@"
+}
+'''
+        self.t.prelude = self.prelude
+        busy = self.root/'busybox'
+        busy.write_bytes(busy.read_bytes().replace(b'shift 2', b'''shift 2
+for last do :; done
+case "$last" in *'?mode=rw')
+    cat > writer-input
+    if grep -q 'factory/backups/' writer-input; then exit 71; fi
+    exec "$@" < writer-input
+    ;;
+esac'''))
+        with closing(sqlite3.connect(self.root/MAIN)) as db, db:
+            gid = db.execute("SELECT game_id FROM game_dimen WHERE function='boost_frame' AND pkg_name=?",(OEM,)).fetchone()[0]
+            db.executemany("INSERT INTO hardware_dimen VALUES(NULL,-1,?,'boost_frame','white',?,NULL,NULL)",
+                           [(gid,"PD%d '示例'\n#\t" % i + 'x'*60) for i in range(1400)])
+            db.execute("UPDATE game_dimen SET label=? WHERE game_id=?",("O'Brien\n第一行\x00第二行",gid))
+            db.execute("INSERT INTO game_dimen VALUES(NULL,'boost_frame','white','zz.terminal','later','vivo',0,0,0,-1)")
+        before=self.capture()
+        status=self.fields(self.run_cli('status'))
+        self.assertEqual((status['factory_state'],status['factory_reason']),('needs-confirm','ok'))
+        self.assertGreater(int(status['factory_rows']),1400)
+        self.assertEqual(self.capture(),before)
+        self.run_cli('add',MODULE_ONLY,'unrelated')
+        self.run_cli('remove',MODULE_ONLY)
+        self.assertEqual(before,self.capture())
+        result=self.fields(self.factory_cli('prepare',status['factory_token']))
+        self.assertGreater((self.root/'writer-input').stat().st_size,131072)
+        opt=(self.root/result['backup']/'ownership.txt').read_text('utf8')
+        pkgs=self.fields(opt)['oem_fi_pkgs'].split(',')
+        self.assertIn(OEM,pkgs);self.assertIn('zz.terminal',pkgs);self.assertNotIn('*',pkgs)
+        active=self.fields(self.factory_cli('status'));self.assertEqual(active['factory_state'],'active')
+        self.factory_cli('restore',active['factory_token'])
+        self.assertEqual(self.capture(),before)
+        self.assertFalse((self.root/'arg-error').exists())
+
+    def test_projection_failure_does_not_return_partial_digest_or_duplicate_state(self):
+        f=self.root/'bin/v3-factory.sh'
+        text=f.read_text('utf8');needle='read_db "$FRAME_DB" "$(vf_fp_fi_sql)" || return 1'
+        self.assertEqual(text.count(needle),1)
+        f.write_bytes(text.replace(needle, "printf 'Fpartial\\nFpartial\\n'; return 1").encode())
+        before=self.capture()
+        out=self.run_cli('status');self.assertEqual(out.count('factory_state='),1)
+        self.assertIn('factory_reason=digest',out)
+        rejected=self.fields(self.run_cli('factory-status',ok=False))
+        self.assertEqual((rejected['factory_token'],rejected['factory_state']),('-','conflict'))
+        self.factory_cli('prepare','0'*64,ok=False)
+        self.assertFalse((self.state/'factory').exists());self.assertEqual(before,self.capture())
+
+    def test_absent_sr_is_not_a_bad_identity_but_detached_wal_is(self):
+        f=self.root/'bin/v3-factory.sh'
+        f.write_bytes((f.read_text('utf8')+'\nSR_DB=./absent-sr.db\n').encode())
+        before=self.capture();s=self.fields(self.factory_cli('status'))
+        self.assertEqual(s['factory_state'],'needs-confirm')
+        self.factory_cli('prepare',s['factory_token'])
+        s=self.fields(self.factory_cli('status'));self.assertEqual(s['factory_state'],'active')
+        self.factory_cli('restore',s['factory_token']);self.assertEqual(before,self.capture())
+        self.assertFalse((self.root/'absent-sr.db').exists())
+        (self.root/'absent-sr.db-wal').touch()
+        self.assertEqual(self.fields(self.factory_cli('status',ok=False))['factory_state'],'conflict')
+
+    def test_snapshot_stream_aborts_before_sql_if_producer_fails(self):
+        f=self.root/'bin/v3-factory.sh';s=f.read_text('utf8');needle='vf_stream_table "$1/frame_inter_list.db"'
+        self.assertEqual(s.count(needle),1);f.write_bytes(s.replace(needle,'return 1\n    '+needle).encode())
+        before=self.capture();st=self.fields(self.factory_cli('status'))
+        self.factory_cli('prepare',st['factory_token'],ok=False)
+        self.assertEqual(before,self.capture());self.assertTrue((self.state/'factory/.pending').is_file())
+        self.assertEqual(self.fields(self.run_cli('status'))['factory_reason'],'pending')
+
+    def test_fingerprint_is_stable_for_empty_segments_and_requires_hash_success(self):
+        from test_pd2337 import shell, script
+        src='STATE_DIR=state\n'+script('bin/v3-factory.sh')+r'''
+vf_projection_stream(){ printf 'G00\r\nH00\r\n\r\n\r\n'; }
+vf_fingerprint || exit 2
+sha256sum(){ echo bad;return 1; }
+if vf_fingerprint; then exit 3; fi
+'''
+        self.assertEqual(shell(src,self.root).strip(),hashlib.sha256(b'G00\nH00\n\n').hexdigest())
+
     def test_partial_marker_is_conflict_and_never_deleted(self):
         (self.state/'imports'/INCOMPLETE).touch()
         self.add_factory_row(INCOMPLETE, 'boost_frame', channel='#')
@@ -199,8 +349,9 @@ esac
         with closing(sqlite3.connect(self.root/MAIN)) as db, db:
             db.execute("INSERT INTO game_dimen VALUES(?,'unrelated','white','com.vendor.reused','Reused','#',0,9,0,-1)", (old_id,))
         out = self.factory_cli('restore', active['factory_token'], ok=False)
-        self.assertIn('恢复事务未确认', out)
-        self.assertTrue((self.state/'factory'/'.pending').exists())
+        self.assertIn('拒绝恢复', out)
+        self.assertFalse((self.state/'factory'/'.pending').exists())
+        self.assertEqual(self.fields(self.factory_cli('status',ok=False))['factory_reason'],'plan')
         self.assertEqual(query(self.root/MAIN, 'SELECT function,pkg_name FROM game_dimen WHERE game_id=?', (old_id,)), [('unrelated', 'com.vendor.reused')])
 
 

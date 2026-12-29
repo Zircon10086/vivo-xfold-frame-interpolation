@@ -82,6 +82,7 @@ set -u
 DB=game_dimen.db; FRAME_DB=frame_inter_support_game.db; STATE_DIR=state; BB=/bin/sh
 die(){ echo "ERROR: $*" >&2; exit 1; }
 check_pkg(){ :; }
+am(){ [ "$1" = get-current-user ] && echo 0; }
 installed(){ echo com.vivo.gamecube; echo com.android.camera; echo com.test.probe; for n in {1..60}; do echo com.dummy.$n; done; }
 stat(){ echo 1000:1000; }
 flock(){ [ "$1" = -n ] && [ "$2" = 0 ]; }

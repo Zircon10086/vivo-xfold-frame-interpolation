@@ -5,11 +5,15 @@ MANAGED="'boost_frame','optimize_power','optimize_power_v3_60_30_60','optimize_p
 # 所有写操作都带 busy_timeout（用 .timeout 而不是 pragma，避免 pragma 的结果被当成查询输出）
 sql() { printf '.timeout 8000\n%s\n' "$1" | sqlite3 -batch -bail "$DB" || die '单库操作失败'; }
 db_cli() { sqlite3 -batch -bail -cmd '.timeout 8000' "$@"; }
-read_db() { db_cli -readonly "file:$1?mode=ro" "$2"; }
+read_db() {
+    if [ "$#" -ge 2 ]; then db_cli -readonly "file:$1?mode=ro" "$2"
+    else db_cli -readonly "file:$1?mode=ro"; fi
+}
 db_ready() { [ -s "$DB" ] && [ ! -L "$DB" ] && command -v sqlite3 >/dev/null; }
 fold2_edit() {
     need_db
     lock_db
+    require_primary_user
     case "$1" in
         add) cmd_add "$2" "$3" ;;
         remove) cmd_remove "$2" ;;
@@ -94,7 +98,8 @@ cmd_set_mode() {
         sql "update game_dimen set support_sdk=0 where pkg_name='$pkg' and function in ('boost_frame','optimize_power');"
     fi
     # 改档位必须重启游戏助手才生效，这里直接重启（异步队列里跑，不会卡界面）
-    am force-stop $GC 2>/dev/null
+    require_primary_user
+    am force-stop --user 0 "$GC" 2>/dev/null || die '档位已写入，但停止游戏助手失败'
     echo "mode=$mode（已重启游戏助手）"
 }
 

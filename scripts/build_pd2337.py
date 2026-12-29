@@ -9,8 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'module'
-VERSION = 'v3.1.0'
-CODE = '31'
+VERSION = 'v3.1.2'
+CODE = '33'
 PACK = ROOT / 'dist' / 'v3' / f'vivo-xfold-frame-interpolation-{CODE}-{VERSION}.zip'
 FILES = '''module.prop customize.sh service.sh hotinstall.sh post-fs-data.sh uninstall.sh
 bin/vivo-memc.sh bin/gw-config.sh bin/delay.sh bin/apply.sh bin/gen-ini.sh bin/ini-state.sh bin/lists.sh

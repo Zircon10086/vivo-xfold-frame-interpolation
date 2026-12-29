@@ -11,8 +11,10 @@ cmd_reapply() {
         _reply=$(sh "$MODDIR/bin/apply.sh" --zygote-now 2>>"$LOG") || die "${_reply:-声明检查失败，详见 $LOG}"
     fi
     case "$_reply" in
-        declaration=ready) echo '已声明插帧能力，无需软重启' ;;
-        declaration=added) echo '已补齐声明，已请求重载系统界面' ;;
+        declaration=ready) echo '已声明插帧能力，已安排检查适配，未重启框架' ;;
+        declaration=unverified) die '已声明，但本次启动没有可核验的框架激活记录，未重启框架' ;;
+        declaration=added) echo '已补齐声明，已核验配置服务和系统框架换代' ;;
+        declaration=activated) echo '已重新激活并核验配置服务和系统框架换代，未重复挂载' ;;
         *) die "未确认声明状态：$_reply" ;;
     esac
 }

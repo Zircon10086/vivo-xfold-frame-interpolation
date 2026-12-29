@@ -235,11 +235,12 @@ stat(){
 
     def test_component_versions_only_affect_diagnostics(self):
         self.run_cli('add',P,'Test')
-        for gc,gw in [('1500802','250008'),('1500702','250009'),('1500703','250007'),('9999999','999999'),('','unknown')]:
+        for gc,gw in [('1500702','250008'),('1500802','250008'),('1500803','250008'),('1500702','250009'),('1500703','250007'),('9999999','999999'),('','unknown')]:
             env={'GC_CODE':gc,'GW_CODE':gw}
             with self.subTest(**env):
                 status=self.run_cli('status',**env).splitlines()
-                self.assertIn('compat=untested',status);self.assertIn('v3=1',status)
+                expected='matched' if gc in ('1500702','1500802') and gw=='250008' else 'untested'
+                self.assertIn('compat='+expected,status);self.assertIn('v3=1',status)
                 self.assertIn('sr_path=dimension',status);self.assertEqual(len(self.games(**env)[P]),14)
         env={'GC_CODE':'1500802','GW_CODE':'250009'}
         self.run_cli('add',G,'Test',**env);self.run_cli('member',G,'join',**env)

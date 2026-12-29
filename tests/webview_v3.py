@@ -42,8 +42,9 @@ MOCK_JS = r"""
     delay: 4, v3: '1', sr_path: 'dimension', nova_memc: '1', nova_sr: '0',
     ini_mount: 'own', ini_token: iniToken, ini_bytes: '2048',
     ini_sha: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
-    declaration: 'ready', factory_state: 'active', factory_token: factoryToken,
-    factory_rows: '6', factory_backup: '/data/adb/vivo-xfold-fi-pd2337/backups/factory-test'
+    declaration: 'ready', activation: 'ready', activation_reason: 'verified', main_user: '1', can_write: '1',
+    factory_state: 'active', factory_token: factoryToken,
+    factory_rows: '6', factory_revoke_rows: '0', factory_backup: '/data/adb/vivo-xfold-fi-pd2337/backups/factory-test'
   };
   var longLabel = '超长应用名称测试-用于检查横向溢出与截断行为';
   var games = [
@@ -52,6 +53,7 @@ MOCK_JS = r"""
   ];
   if (firstBoot) {
     status.ini = '1'; status.ini_mount = 'foreign'; status.declaration = 'ready';
+    status.activation = 'unknown'; status.activation_reason = 'external';
     status.factory_state = 'needs-confirm'; status.factory_backup = '';
   }
   var originalFactoryPreset = firstBoot ? games[1].slice() : null;
@@ -88,9 +90,14 @@ MOCK_JS = r"""
             Object.keys(status).map(function (k) { return k + '=' + status[k]; }).join('\n');
           err = 0;
         } else if (args === 'factory-status') {
-          out = fields(['factory_state','factory_token','factory_rows','factory_backup']); err = 0;
+          if (status.factory_state === 'active' && originalFactoryPreset) {
+            status.factory_revoke_rows = String(games.filter(function (r) {
+              return r[0] === originalFactoryPreset[0] && r[3].split(/\s+/).includes('managed');
+            }).length);
+          }
+          out = fields(['factory_state','factory_token','factory_rows','factory_revoke_rows','factory_backup']); err = 0;
         } else if (args === 'ini-status') {
-          out = fields(['ini_mount','ini_token','ini_bytes','ini_sha','declaration','ini']); err = 0;
+          out = fields(['ini_mount','ini_token','ini_bytes','ini_sha','declaration','ini','activation','activation_reason']); err = 0;
         } else if (op === 'games') {
           out = games.map(function (r) { return r.join('\t'); }).join('\n');
           err = 0;
@@ -106,15 +113,16 @@ MOCK_JS = r"""
           err = 0; out = row[9] === 'owned' ? '已登记普通超分资格' : '已撤回普通超分资格';
         } else if (op === 'factory-prepare' && words.length === 3 && words[1] === factoryToken && words[2] === '--confirmed' && ['needs-confirm','restored'].includes(status.factory_state)) {
           games = games.filter(function (r) { return !r[3].split(/\s+/).includes('preset'); });
-          status.factory_state = 'active'; status.factory_backup = '/data/adb/vivo-xfold-fi-pd2337/backups/factory-test';
+          status.factory_state = 'active'; status.factory_rows = String(originalFactoryPreset ? 1 : 0); status.factory_revoke_rows='0';
+          status.factory_backup = '/data/adb/vivo-xfold-fi-pd2337/backups/factory-test';
           err = 0; out = 'factory=verified\naction=prepare\nbackup=' + status.factory_backup;
         } else if (op === 'factory-restore' && words.length === 3 && words[1] === factoryToken && words[2] === '--confirmed' && status.factory_state === 'active' && originalFactoryPreset) {
           games = games.filter(function (r) { return !(r[0] === originalFactoryPreset[0] && r[3].split(/\s+/).includes('managed')); });
           games.push(originalFactoryPreset.slice());
-          status.factory_state = 'restored';
+          status.factory_state = 'restored'; status.factory_rows='1'; status.factory_revoke_rows='1';
           err = 0; out = 'factory=verified\naction=restore\nbackup=' + status.factory_backup;
         } else if (op === 'reapply-cap' && words.length === 2 && words[1] === iniToken && status.ini_mount === 'foreign' && status.declaration === 'missing') {
-          status.ini = '1'; status.declaration = 'ready'; window.__mockIniWrites++;
+          status.ini = '1'; status.ini_mount='own'; status.declaration = 'ready'; status.activation='ready'; status.activation_reason='verified'; window.__mockIniWrites++;
           err = 0; out = 'capability=verified\ndeclaration=ready';
         } else if (op === 'reapply-cap' && words.length === 2 && words[1] === iniToken && status.ini_mount === 'foreign' && status.ini === '1' && status.declaration === 'ready') {
           err = 0; out = 'capability=verified\ndeclaration=ready\nwrite=none';
@@ -270,7 +278,7 @@ HOST_JS = r"""
     }, 8000, 'app ready');
     if (parent.__mockScenario === 'first-boot') {
       await waitFor(()=>!byId('mask').hidden && byId('dlgBody').textContent.includes('当前文件已有完整声明'),3000,'foreign ready INI startup confirmation');
-      need(byId('dlgBody').textContent.includes('不改写或重启') && byId('dlgBody').textContent.includes('2048 字节'), 'foreign ready prompt should explain no-op and preserve file details');
+      need(byId('dlgBody').textContent.includes('不改写配置、不重启框架') && byId('dlgBody').textContent.includes('GameWatch 和游戏名单') && byId('dlgBody').textContent.includes('2048 字节'), 'foreign ready prompt should explain no-op and preserve file details');
       byId('dlgOk').click();
       await waitFor(()=>!byId('mask').hidden && /2\/2/.test(byId('dlgTitle').textContent),3000,'foreign ready INI second confirmation');
       byId('dlgOk').click();
@@ -559,9 +567,12 @@ HOST_JS = r"""
     if (parent.__mockScenario === 'first-boot') {
       async function twoStage(cancelFinal, label) {
         await waitFor(()=>!byId('mask').hidden && /1\/2/.test(byId('dlgTitle').textContent),3000,label+' first confirmation');
+        var first=byId('dlgBody').textContent;
         byId('dlgOk').click();
         await waitFor(()=>!byId('mask').hidden && /2\/2/.test(byId('dlgTitle').textContent),3000,label+' second confirmation');
+        var second=byId('dlgBody').textContent;
         if (cancelFinal) byId('dlgCancel').click(); else byId('dlgOk').click();
+        return first+'\n'+second;
       }
       async function dismissReceipt() {
         await waitFor(()=>!byId('mask').hidden && byId('dlgCancel').hidden && byId('dlgTitle').textContent==='处理完成',3000,'factory receipt');
@@ -570,7 +581,7 @@ HOST_JS = r"""
       }
 
       // Foreign/missing capability: cancellation at either confirmation stage is read-only.
-      win.__setMockIni({ini:'0',ini_mount:'foreign',declaration:'missing'});
+      win.__setMockIni({ini:'0',ini_mount:'foreign',declaration:'missing',activation:'unknown',activation_reason:'not_declared'});
       var missingRefresh=win.__mockCalls.length;
       byId('btnRefresh').click();
       await waitFor(()=>win.__mockCalls.slice(missingRefresh).includes('games') && byId('job').hidden && !byId('btnRefresh').disabled,3000,'switch foreign ready fixture to missing');
@@ -632,7 +643,8 @@ HOST_JS = r"""
       await waitFor(()=>byId('detailSheet').hidden && !byId('mask').hidden,3000,'detail closes before global confirmation');
       need(!win.__mockCalls.slice(beforePrepare).some(c=>c.startsWith('factory-prepare ')), 'prepare started before range confirmations');
       result.contrast.confirm=readable(byId('mask'));
-      await twoStage(false,'factory prepare');
+      var preparePrompt=await twoStage(false,'factory prepare');
+      need(/备份\/清理目标行数：6/.test(preparePrompt),'prepare confirmation omitted exact factory row count');
       await waitFor(()=>!byId('mask').hidden && byId('dlgTitle').textContent==='处理完成' && win.__mockStatus.factory_state==='active' && byId('gameList').children.length===1,4000,'factory prepare readback');
       need(win.__mockCalls.slice(beforePrepare).filter(c=>c.startsWith('factory-prepare ')).join(' ')==='factory-prepare '+win.__mockStatus.factory_token+' --confirmed', 'factory prepare command mismatch or duplicate');
       need(!byId('btnFactoryRestore').hidden && byId('btnFactoryPrepare').hidden, 'active factory state visibility mismatch');
@@ -646,14 +658,27 @@ HOST_JS = r"""
       await waitFor(()=>win.__mockCalls.slice(overlapRefresh).includes('games') && !byId('btnRefresh').disabled && byId('gameList').children.length===2,3000,'overlapping module fixture');
       var beforeRestore=win.__mockCalls.length;
       byId('btnFactoryRestore').click();
-      await twoStage(false,'factory restore');
+      var restorePrompt=await twoStage(false,'factory restore');
+      need(/恢复目标行数：1/.test(restorePrompt) && /撤销 1 条重叠模块记录/.test(restorePrompt),'restore confirmation omitted factory rows or module record count');
       await waitFor(()=>!byId('mask').hidden && byId('dlgTitle').textContent==='处理完成' && win.__mockStatus.factory_state==='restored' && byId('gameList').children.length===2,4000,'factory restore readback');
+      need(/数据库核对不代表游戏缓存已刷新/.test(byId('dlgBody').textContent) && /重启游戏助手/.test(byId('dlgBody').textContent),'restore receipt omitted cache refresh instructions');
       need(win.__mockCalls.slice(beforeRestore).filter(c=>c.startsWith('factory-restore ')).join(' ')==='factory-restore '+win.__mockStatus.factory_token+' --confirmed', 'factory restore command mismatch or duplicate');
       need(byId('btnFactoryRestore').hidden && byId('btnFactoryRestore').disabled && byId('btnFactoryPrepare').offsetHeight>0, 'restored factory state buttons mismatch');
       var restoredRows=Array.from(byId('gameList').children);
       need(restoredRows.some(r=>r.dataset.pkg==='co.impactstd.K4') && restoredRows.some(r=>r.dataset.pkg==='com.example.verylongpackagename.application' && r.textContent.includes('原厂配置 · 尚未启用模块')), 'restore failed to keep module-only row or restore factory preset');
       need(win.__mockCalls.filter(c=>c.startsWith('factory-prepare ')).length===1 && win.__mockCalls.filter(c=>c.startsWith('factory-restore ')).length===1, 'factory workflow repeated a write or auto-reprepared');
       await dismissReceipt();
+      byId('importCard').click();
+      await waitFor(()=>doc.querySelector('#candidateList [data-pkg="com.example.verylongpackagename.application"]'),3000,'restored preset candidate');
+      var candidate=doc.querySelector('#candidateList [data-pkg="com.example.verylongpackagename.application"]');
+      need(candidate.textContent.includes('原厂预置') && !candidate.textContent.includes('已导入'), 'preset incorrectly marked imported');
+      byId('sheetClose').click();
+      await waitFor(()=>byId('importSheet').hidden,3000,'restored preset candidate closed');
+      byId('btnFactoryPrepare').click();
+      var repeat=await twoStage(false,'manual re-enable after restore');
+      need(/备份\/清理目标行数：1/.test(repeat),'wrong restored target count');
+      await dismissReceipt();
+      need(win.__mockStatus.factory_state==='active' && win.__mockCalls.filter(c=>c.startsWith('factory-prepare ')).length===2, 'manual re-enable failed');
     } else {
       need(win.__mockStatus.factory_state==='active', 'default factory mock should start active');
       need(!Array.from(doc.querySelectorAll('#gameList > .game')).some(el=>el.querySelector('.tag')?.textContent.includes('原厂配置')), 'active mock contains an impossible factory preset row');

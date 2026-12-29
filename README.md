@@ -1,10 +1,16 @@
-# vivo X Fold 统一模块 · v2.0.0
+# vivo X Fold 统一模块 · v3.1.2
 
-> **v3.1.0 Code 31 已正式发布，并已在目标设备实际安装测试确认生效。** 安装包为 `dist/v3/vivo-xfold-frame-interpolation-31-v3.1.0.zip`。它增加 PD2337 原厂 FI/SR 备份恢复和外部 `vivo_config` 挂载确认流程，详细边界见 [v3.1.0 说明](docs/releases/v3.1.0.md)。
+**v3.1.2 / Code 33 已在国内版 X Fold3 Pro（PD2337）上实测正常。** 系统 17.3.10.0、游戏魔盒 1500802、GameWatch 250008。安装器继续识别旧版游戏魔盒 1500702。修复 OTA 后导入误报冲突、原厂差分恢复、重复启用、框架激活和主用户保护。
+
+[下载 v3.1.2 安装包](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/download/v3.1.2/vivo-xfold-frame-interpolation-33-v3.1.2.zip) · [版本说明与校验值](docs/releases/v3.1.2.md) · [安装与升级](docs/install.md) · [兼容性](docs/compatibility.md) · [使用指南](docs/usage.md)
+
+可直接覆盖安装，无需清空游戏魔盒。**新增声明或手动重试激活时可能软重启，请先保存工作并退出游戏。** 原厂批量配置管理仅限匹配的 PD2337，普通升级不必启用。X Fold2 沿用单库，X Fold6 仍为实验性适配。
 
 > [!CAUTION]
 > **本项目采用 GNU AGPL-3.0 协议开源：任何二次分发、修改部署（含提供在线/网络服务）或引用本项目代码的程序，均必须同样以 AGPL-3.0 协议开放完整源代码，严禁闭源商用。否则授权自动终止，将直接构成未经许可的著作权侵权！**
 为 vivo X Fold2 和 X Fold3 Pro 的游戏侧栏补充插帧选项。通过 KernelSU 模块管理应用名单，进入游戏后再选择原始帧率、提升帧率（默认 60 → 120）或优化功耗（30 → 60）。不需要 LSPosed，也不会强制开启所有应用的插帧。
+
+## 历史记录 · v2.0.0（以下不作为当前安装说明）
 
 **2026-12-20：X Fold3 Pro 首包《绝区零》实测正常，四秒版已通过用户复测并[正式发布至 GitHub](https://github.com/Zircon10086/vivo-xfold-frame-interpolation/releases/tag/v2.0.0)。** 模块 ID `vivo-xfold-frame-interpolation`，两包均为 `v2.0.0` / Code `22`，仅 `dist/retest/` 的四秒版为正式附件。详见 [GitHub 发布记录](GITHUB-PLAN-v2.0.0.md)。
 

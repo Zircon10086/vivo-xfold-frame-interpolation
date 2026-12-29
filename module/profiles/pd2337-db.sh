@@ -8,7 +8,17 @@ db_ready() {
 }
 
 db_cli() { "$BB" setuidgid 1000:1000 sqlite3 -batch -bail -cmd '.timeout 4000' "$@"; }
-read_db() { db_cli -readonly "file:$1?mode=ro" "$2"; }
+read_db() {
+    # A query containing the full import registry may be much larger than an
+    # exec argument. Short diagnostic queries retain their existing interface.
+    if [ "$#" -eq 1 ]; then db_cli -readonly "file:$1?mode=ro"
+    elif [ "${#2}" -le 4096 ]; then db_cli -readonly "file:$1?mode=ro" "$2"
+    else
+        db_cli -readonly "file:$1?mode=ro" <<QUERY
+$2
+QUERY
+    fi
+}
 
 # PD2337 逐应用扩展档位/软温控的受控状态文件：$STATE_DIR/frame/$pkg。
 # v1 六行：v1 / boost / power / thermal / hot / cool，默认启用。
@@ -203,7 +213,7 @@ camera_import_current() {
         if IFS= read -r _ci_extra || [ -n "$_ci_extra" ]; then return 1; fi
     } < "$_ci_file" || return 1
     if [ "${V3_CHECKED_PKG:-}" != com.android.camera ]; then
-        [ "$(am get-current-user 2>/dev/null)" = 0 ] && v3_target com.android.camera include-system || return 1
+        _ci_user=$(am get-current-user 2>/dev/null) && [ "$_ci_user" = 0 ] && v3_target com.android.camera include-system || return 1
     fi
     [ "$_ci_line" = "camera-v1 $V3_INSTANCE" ]
 }
@@ -228,7 +238,8 @@ db_candidates() {
 db_schema() {
     db_ready || die '游戏魔盒两个数据库尚未就绪或属主异常，请打开超级帧率页面后重试'
     lock_db
-    factory_clear
+    require_primary_user
+    factory_clear "${1:-}" "${2:-}"
     if [ "$PROFILE" = xfold3pro ]; then takeover_clear "${1:-}" || die '存在未决接管操作，未修改插帧配置'; fi
     db_candidates
     _cols=$(read_db "$FRAME_DB" "SELECT name FROM pragma_table_info('frame_inter_support_game');") || die '无法读取插帧表结构'
@@ -244,8 +255,11 @@ db_schema() {
 # 所有更改和校验在一个 SQLite 连接里完成；-bail 遇错关闭连接回滚，不继续提交。
 # WAL 模式下多库事务能回滚语句失败，不承诺突然断电时跨库原子性。
 db_commit() {
-    # 不能将整个事务作为单个命令行参数；部分 sqlite3 CLI 即使 -bail 也会继续 COMMIT。
-    _result=$(printf '%s\n' ".bail on
+    # Large generated SQL never enters argv; db_schema already performed the
+    # target/action guard while holding db.lock before any state staging.
+    require_primary_user
+    _result=$(db_cli "file:$DB?mode=rw" 2>&1 <<SQL
+.bail on
 ATTACH DATABASE 'file:$FRAME_DB?mode=rw' AS fi;
 PRAGMA temp_store=MEMORY;
 BEGIN IMMEDIATE;
@@ -262,12 +276,18 @@ CREATE TEMP TABLE existing AS SELECT pkg_name AS pkg FROM ($candidate);
 -- 新导入不得接管已有的原厂功能/同名专表。异常或多渠道数据要留给人工处理。
 INSERT OR ROLLBACK INTO checked SELECT NOT EXISTS(
  SELECT 1 FROM main.game_dimen WHERE pkg_name IN (SELECT pkg FROM targets) AND function IN ($managed) AND function!='screen_light_effect'
- AND (pkg_name NOT IN (SELECT pkg FROM existing) OR NOT coalesce(($signature),0)));
+  AND (pkg_name NOT IN (SELECT pkg FROM existing) OR NOT coalesce(($signature),0)));
+-- Only module-managed FI rows are eligible. Reject unrecognized OEM rows for
+-- these target packages without scanning wildcard, global, or unrelated rows.
+INSERT OR ROLLBACK INTO checked SELECT NOT EXISTS(
+  SELECT 1 FROM main.game_dimen WHERE pkg_name IN (SELECT pkg FROM targets)
+  AND (function GLOB 'boost_frame*' OR function GLOB 'optimize_power*')
+  AND function NOT IN ($managed));
 INSERT OR ROLLBACK INTO checked SELECT NOT EXISTS(
  SELECT 1 FROM fi.frame_inter_support_game WHERE pkg_name IN (SELECT pkg FROM targets)
  AND (pkg_name NOT IN (SELECT pkg FROM existing) OR channel IS NOT '#' OR game_index IS NOT 9
- OR (pkg_name NOT IN ($owned) AND (boost_frame_values IS NOT '[{\"a\":60,\"b\":60,\"c\":120}]'
- OR opti_power_values IS NOT '[{\"a\":60,\"b\":30,\"c\":60}]'))));
+ OR (pkg_name NOT IN ($owned) AND (boost_frame_values IS NOT '[{"a":60,"b":60,"c":120}]'
+ OR opti_power_values IS NOT '[{"a":60,"b":30,"c":60}]'))));
 INSERT OR ROLLBACK INTO checked SELECT NOT EXISTS(SELECT 1 FROM fi.frame_inter_support_game
  WHERE pkg_name IN (SELECT pkg FROM targets) GROUP BY pkg_name HAVING count(*)>1);
 -- 扩展状态只作用于本模块已导入目标行；拒绝覆盖厂商非默认软阈值、非零 temperature_type 或非受控渠道。
@@ -286,12 +306,12 @@ CREATE TEMP TABLE desired AS
       ELSE max(CASE WHEN d.function IN ('boost_frame','optimize_power') THEN d.support_sdk ELSE 0 END) END AS sdk,
   CASE WHEN max(o.enabled)=0 THEN '[]' WHEN max(o.enabled)=1 THEN max(o.boost)
       WHEN max(d.function='boost_frame')=0 THEN '[]'
-      WHEN max(d.function='boost_frame_v3_60_120')=1 AND max(d.function='boost_frame_v3_30_60')=1 THEN '[{\"a\":60,\"b\":60,\"c\":120},{\"a\":30,\"b\":30,\"c\":60}]'
-      WHEN max(d.function='boost_frame_v3_60_120')=1 THEN '[{\"a\":60,\"b\":60,\"c\":120}]'
-      WHEN max(d.function='boost_frame_v3_30_60')=1 THEN '[{\"a\":30,\"b\":30,\"c\":60}]' ELSE '[]' END AS boost,
+      WHEN max(d.function='boost_frame_v3_60_120')=1 AND max(d.function='boost_frame_v3_30_60')=1 THEN '[{"a":60,"b":60,"c":120},{"a":30,"b":30,"c":60}]'
+      WHEN max(d.function='boost_frame_v3_60_120')=1 THEN '[{"a":60,"b":60,"c":120}]'
+      WHEN max(d.function='boost_frame_v3_30_60')=1 THEN '[{"a":30,"b":30,"c":60}]' ELSE '[]' END AS boost,
   CASE WHEN max(o.enabled)=0 THEN '[]' WHEN max(o.enabled)=1 THEN max(o.power)
       WHEN max(d.function='optimize_power')=1 AND max(d.function='optimize_power_v3_60_30_60')=1
-      THEN '[{\"a\":60,\"b\":30,\"c\":60}]' ELSE '[]' END AS power,
+      THEN '[{"a":60,"b":30,"c":60}]' ELSE '[]' END AS power,
  coalesce(max(o.over_heat_temperature),-1.0) AS hot,
  coalesce(max(o.cool_down_temperature),-1.0) AS cool
  FROM main.game_dimen AS d LEFT JOIN overrides AS o ON o.pkg=d.pkg_name
@@ -330,12 +350,14 @@ INSERT OR ROLLBACK INTO checked SELECT count(*)=(SELECT count(*) FROM desired) F
 INSERT OR ROLLBACK INTO checked SELECT count(*)=(SELECT count(*) FROM desired) FROM fi.frame_inter_support_game
  WHERE pkg_name IN (SELECT pkg FROM targets);
 COMMIT;
-SELECT 'frame_sync=verified count=' || count(*) FROM desired;" | db_cli "file:$DB?mode=rw" 2>&1) || die "名单事务失败：$_result"
+SELECT 'frame_sync=verified count=' || count(*) FROM desired;
+SQL
+    ) || die "名单事务失败：$_result"
     case "$_result" in 'frame_sync=verified count='*) echo "$_result" ;; *) die "未收到名单校验结果：$_result" ;; esac
 }
 
 db_sync() {
-    db_schema
+    db_schema '' sync
     _sync_camera=0
     if [ "$PROFILE" = xfold3pro ] && camera_import_current; then _sync_camera=1; fi
     # 丢失扩展状态且专表双空的包没有可核实的恢复档，跳过该包，勿影响其他游戏。
@@ -350,7 +372,7 @@ db_sync() {
 
 db_edit() {
     action=$1; pkg=$2; arg=$3; state=$4
-    db_schema "$pkg"
+    db_schema "$pkg" "$action"
     override_sql=
     _edit_had_marker=0
     [ -f "$STATE_DIR/imports/$pkg" ] && [ ! -L "$STATE_DIR/imports/$pkg" ] && _edit_had_marker=1
@@ -363,6 +385,14 @@ db_edit() {
             [ "$action" = add ] && [ "${V3_CHECKED_PKG:-}" = "$pkg" ] && [ ! -e "$STATE_DIR/imports/$pkg" ] && \
                 [ ! -L "$STATE_DIR/imports/$pkg" ] || die '未核实相机导入或安装实例'
         fi
+    fi
+    _edit_factory_marker=
+    _edit_factory_state=$STATE_DIR/factory/state
+    if [ "$action" = add ] && [ "$PROFILE" = xfold3pro ] && [ "$_edit_had_marker" != 1 ] && \
+        [ -f "$_edit_factory_state" ] && [ ! -L "$_edit_factory_state" ] && grep -qxF 'phase=active' "$_edit_factory_state"; then
+        v3_target "$pkg" include-system || die '原厂清理后导入须核实应用实例，未写入名单'
+        [ "$V3_CHECKED_PKG" = "$pkg" ] && [ "${#V3_INSTANCE}" = 64 ] || die '原厂清理后导入实例核实失败，未写入名单'
+        _edit_factory_marker="fi-v1 $V3_INSTANCE"
     fi
     _edit_state=0
     _edit_stage=0
@@ -463,10 +493,16 @@ db_edit() {
         frame_state_remove "$pkg"
         rm -f "$STATE_DIR/imports/$pkg" || die '已移除，但登记清理失败'
     else
-        if [ "$PROFILE:$pkg" = xfold3pro:com.android.camera ]; then
-            [ "$_edit_had_marker" = 1 ] || (set -C; printf 'camera-v1 %s\n' "$V3_INSTANCE" > "$STATE_DIR/imports/$pkg") || die '名单已写入，但相机登记失败'
-        else
-            : > "$STATE_DIR/imports/$pkg" || die '名单已写入，但导入登记失败'
+        if [ "$_edit_had_marker" != 1 ]; then
+            if [ "$PROFILE:$pkg" = xfold3pro:com.android.camera ]; then
+                (set -C; printf 'camera-v1 %s\n' "$V3_INSTANCE" > "$STATE_DIR/imports/$pkg") || die '名单已写入，但相机登记失败'
+            else
+                if [ -n "$_edit_factory_marker" ]; then
+                    (set -C; printf '%s\n' "$_edit_factory_marker" > "$STATE_DIR/imports/$pkg") || die '名单已写入，但实例登记失败'
+                else
+                    (set -C; : > "$STATE_DIR/imports/$pkg") || die '名单已写入，但导入登记失败'
+                fi
+            fi
         fi
         case "$action" in
             set-mode|set-flag) : ;;
@@ -504,7 +540,7 @@ db_configure() {
     frame_power_json "$_cfg_power" || die '节能档位无效'
     frame_thermal_values "$_cfg_thermal" "$_cfg_hot" "$_cfg_cool" || die '温控阈值无效'
 
-    db_schema "$_cfg_pkg"
+    db_schema "$_cfg_pkg" configure
     [ -f "$STATE_DIR/imports/$_cfg_pkg" ] && [ ! -L "$STATE_DIR/imports/$_cfg_pkg" ] || die '仅支持已导入的已安装游戏'
     [ "$_cfg_pkg" != com.android.camera ] || camera_import_current || die '相机登记与当前安装不符，未调整配置'
     _cfg_found=$(read_db "$DB" "SELECT count(*) FROM ($candidate) WHERE pkg_name='$_cfg_pkg';") || die '无法校验导入签名'

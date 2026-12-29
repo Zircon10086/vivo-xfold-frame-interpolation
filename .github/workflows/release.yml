@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 env:
-  PACKAGE: vivo-xfold-frame-interpolation-31-v3.1.0.zip
-  ACCEPTED_SHA256: 3037fbbb3f665d492ee68bd2fb7a8107a0860f6990b4cea877aaf02b8070c913
+  PACKAGE: vivo-xfold-frame-interpolation-33-v3.1.2.zip
+  ACCEPTED_SHA256: 393905981b0072b8ae9fbae51efa5b8945a6d9e9098d6c0db9e8ebc920bccc51
 
 jobs:
   test:
@@ -80,14 +80,14 @@ jobs:
         uses: KernelSU-Modules/tools/actions/module-release@af806e14adb5e213e2380a10bacc0a19c7173290
         with:
           zip: dist/${{ env.PACKAGE }}
-          tag: v3.1.0
-          release-notes-file: docs/releases/v3.1.0.md
+          tag: v3.1.2
+          release-notes-file: docs/releases/v3.1.2.md
           require-immutable: 'true'
           dry-run: 'true'
 
   release:
     needs: precheck
-    if: github.event_name == 'push' && github.ref == 'refs/tags/v3.1.0'
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v3.1.2'
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -108,6 +108,6 @@ jobs:
         uses: KernelSU-Modules/tools/actions/module-release@af806e14adb5e213e2380a10bacc0a19c7173290
         with:
           zip: dist/${{ env.PACKAGE }}
-          release-notes-file: docs/releases/v3.1.0.md
+          release-notes-file: docs/releases/v3.1.2.md
           require-immutable: 'true'
           dry-run: 'false'

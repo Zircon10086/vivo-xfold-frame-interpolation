@@ -2,12 +2,13 @@
 # PD2337 only. No writes on status/games. Existing Fold2/Fold6 dispatch remains independent.
 v3_compatible() {
     [ "$PROFILE" = xfold3pro ] || return 1
-    [ "$(am get-current-user 2>/dev/null)" = 0 ] || return 1
-    [ "$(getprop ro.build.version.sdk)" = 37 ] || return 1
-    [ "$(getprop ro.vivo.product.overseas)" = no ] || return 1
-    [ "$(getprop persist.vivo.displayic.ver)" = NT72327_IC3.0_V3.5 ] || return 1
+    [ "${MAIN_USER:-unknown}" = 1 ] || return 1
+    _vc_sdk=$(getprop ro.build.version.sdk) && [ "$_vc_sdk" = 37 ] || return 1
+    _vc_overseas=$(getprop ro.vivo.product.overseas) && [ "$_vc_overseas" = no ] || return 1
+    _vc_ic=$(getprop persist.vivo.displayic.ver) && [ "$_vc_ic" = NT72327_IC3.0_V3.5 ] || return 1
     # APK 版本只记日志。实际写入仍须通过对应数据库和应用归属检查。
-    case "$(cat /sys/lcm/extic_enable 2>/dev/null)" in 1|01) return 0 ;; *) return 1 ;; esac
+    _vc_extic=$(cat /sys/lcm/extic_enable 2>/dev/null) || return 1
+    case "$_vc_extic" in 1|01) return 0 ;; *) return 1 ;; esac
 }
 
 v3_display_path() {
@@ -45,8 +46,11 @@ v3_target() {
     fi
     for _vt_kind in $_vt_kinds; do
         _vt_rows=$(pm list packages -U "$_vt_kind" --user 0 "$1" 2>/dev/null) || return 1
-        _vt_uid=$(printf '%s\n' "$_vt_rows" | awk -v p="package:$1" '
-          $1==p {if (++n!=1 || $2!~/^uid:[1-9][0-9]*$/) exit 1; print substr($2,5)}') || return 1
+        _vt_uid=$(awk -v p="package:$1" '
+          $1==p {if (++n!=1 || $2!~/^uid:[1-9][0-9]*$/) exit 1; print substr($2,5)}' <<UID_ROWS
+$_vt_rows
+UID_ROWS
+        ) || return 1
         [ -z "$_vt_uid" ] || break
     done
     # 系统应用可能共用低 UID。只以包名查找启动项和写库，UID 仅用于核实主用户安装实例。
@@ -109,13 +113,13 @@ v3_receipts() {
     done
 }
 
-v3_games() {
-    # 单包回读仅供上层已通过 v3_target 的目标；复用相同的名单筛选和冲突判据。
-    case "$#" in
-        0) _vg_installed=$(installed) || die '安装包读取失败' ;;
-        1) frame_pkg_ok "$1" || die '无效包名'; _vg_installed=$1 ;;
-        *) die '回读参数数量不符' ;;
-    esac
+v3_games() (
+    set -o pipefail || exit 1
+    # Only shell functions receive the inventory. A normal member-history
+    # projection already exceeds Android's single-argument limit for printf.
+    case "$#" in 0) : ;; 1) frame_pkg_ok "$1" || die '无效包名' ;; *) die '回读参数数量不符' ;; esac
+    if [ "$#" -eq 1 ]; then _vg_installed=$1
+    else _vg_installed=$(installed) || die '安装包读取失败'; fi
     _vg_base=$(list_games "$_vg_installed") || die '插帧名单读取失败'
     _vg_own=$(v3_receipts "$@") || die '记录目录异常，未修改名单'
     _vg_camera=legacy
@@ -124,9 +128,10 @@ v3_games() {
     fi
     _vg_member_ok=0; _vg_member=
     if v3_db_file "$MEMBER_DB" && [ "$(read_db "$MEMBER_DB" 'PRAGMA user_version;' 2>/dev/null)" = 18 ]; then
-        _vg_member=$(read_db "$MEMBER_DB" "SELECT 'member'||char(9)||package_name||char(9)||_id||char(9)||(visiable IS 0 AND data_1 IS NULL) FROM supportGamesTable
+        if _vg_member=$(read_db "$MEMBER_DB" "SELECT 'member'||char(9)||package_name||char(9)||_id||char(9)||(visiable IS 0 AND data_1 IS NULL) FROM supportGamesTable
             UNION ALL SELECT 'history'||char(9)||package_name FROM operatedSupportGamesTable
-            UNION ALL SELECT 'removed'||char(9)||package_name FROM removedGamesTable;" 2>/dev/null) && _vg_member_ok=1
+            UNION ALL SELECT 'removed'||char(9)||package_name FROM removedGamesTable;" 2>/dev/null); then _vg_member_ok=1
+        else die '成员历史记录读取失败'; fi
     fi
     _vg_sr=$(read_db "$DB" "SELECT 'resolution'||char(9)||pkg_name||char(9)||game_id||char(9)||coalesce(($vs_sig),0)||char(9)||hex(label) FROM game_dimen WHERE function='super_resolution' AND pkg_name IS NOT NULL;") || die '超分资格读取失败'
     _vg_fi=$(read_db "$FRAME_DB" "SELECT 'actual'||char(9)||pkg_name||char(9)||
@@ -143,7 +148,6 @@ v3_games() {
         1:*:*:*:*) _vg_pid=${_vg_req#*:*:}; _vg_pid=${_vg_pid%%:*}
             case "$_vg_pid" in ''|0*|*[!0-9]*) : ;; *) _vg_current=$(tr '\000' '\n' 2>/dev/null < "/proc/$_vg_pid/cmdline" | head -n 1) ;; esac ;;
     esac
-    { printf '%s\n' "$_vg_installed" '--states' "$_vg_member" "$_vg_sr" "$_vg_fi" "$_vg_own" '--games' "$_vg_base"; } |
     awk -F '\t' -v available="$_vg_member_ok" -v current="$_vg_current" -v camera="$_vg_camera" '
         BEGIN {OFS="\t"}
         $0=="--states" {phase=1; next} $0=="--games" {phase=2; next} !NF {next}
@@ -162,6 +166,7 @@ v3_games() {
         }
         phase==2 && $1 in installed {base[$1]=$0; order[++n]=$1; next}
         END {
+          if (phase!=2) exit 2
           for(p in extra) if(!(p in base)) {base[p]=p OFS p OFS "none" OFS "extra"; order[++n]=p}
           for(i=1;i<=n;i++) {
             p=order[i]; split(base[p],f,"\t"); b=boost[p]; e=power[p]; t="unknown"; h=c="-"; link="ok"
@@ -204,5 +209,14 @@ v3_games() {
             }
             print base[p],b,e,t,h,c,r,m,link,(p==current?"active":"unknown"),fi
           }
-        }' || die '无法生成应用状态摘要'
-}
+        }' <<EOF || die '无法生成应用状态摘要'
+$_vg_installed
+--states
+$_vg_member
+$_vg_sr
+$_vg_fi
+$_vg_own
+--games
+$_vg_base
+EOF
+)

@@ -3,11 +3,28 @@
 sql_label() { printf '%s' "$1" | tr '\t\r\n' '   ' | sed "s/'/''/g"; }
 fi_filter="type='white' AND (function IN ('boost_frame','optimize_power') OR function GLOB 'boost_frame_v3_[0-9]*' OR function GLOB 'optimize_power_v3_[0-9]*')"
 
+# Empty, ambiguous or failed reads are never evidence of user 0 (even if a
+# failing service printed 0 first). Keep the diagnostic distinct from user >0.
+main_user_sample() {
+    MAIN_USER=unknown
+    _mu=$(am get-current-user 2>/dev/null) || return 0
+    case "$_mu" in
+        0) MAIN_USER=1 ;;
+        ''|0*|*[!0-9]*) : ;;
+        *) MAIN_USER=0 ;;
+    esac
+}
+
+require_primary_user() {
+    main_user_sample
+    [ "$MAIN_USER" = 1 ] || die '无法确认当前为主用户，已停止操作'
+}
+
 factory_clear() {
     [ "$PROFILE" = xfold3pro ] || return 0
     [ -e "$STATE_DIR/factory" ] || [ -L "$STATE_DIR/factory" ] || return 0
     command -v v3_factory_guard >/dev/null 2>&1 || die '缺少原厂配置保护组件，未修改配置'
-    _fc_guard=$(v3_factory_guard) || die '原厂备份、数据库或未决操作有冲突，未继续写入'
+    _fc_guard=$(v3_factory_guard "$@") || die '原厂备份、数据库或未决操作有冲突，未继续写入'
     [ "$_fc_guard" = factory_guard=clear ] || die '未收到有效原厂配置保护回执'
 }
 
@@ -57,15 +74,27 @@ prepare_list() {
 
 list_games() {
     prepare_list ro
-    if [ "$#" -eq 1 ]; then _installed=$1; else _installed=$(installed) || die '无法读取已安装应用'; fi
-    [ -n "$_installed" ] || die '安装列表为空'
-    _rows=$(read_db "$DB" "$attach
+    if [ "$#" -eq 1 ]; then _lg_installed=$1
+    else _lg_installed=$(installed) || die '无法读取已安装应用'; fi
+    [ -n "$_lg_installed" ] || die '安装列表为空'
+    _lg_rows=$(read_db "$DB" <<SQL
+$attach
       SELECT pkg_name || char(9) || replace(replace(replace(coalesce(max(label),pkg_name),char(9),' '),char(10),' '),char(13),' ') || char(9) ||
       CASE WHEN max(hi) AND max(lo) THEN 'dual' WHEN max(hi) THEN '60-120' WHEN max(lo) THEN '30-60' ELSE 'none' END || char(9) ||
       CASE WHEN max(power) THEN 'power ' ELSE '' END || CASE WHEN pkg_name IN ($managed_pkgs) THEN 'managed' ELSE 'preset' END
-      FROM ($list_rows) WHERE $valid_pkg GROUP BY pkg_name ORDER BY pkg_name;") || die '无法读取插帧名单'
-    # Android 自带 awk 不接受 -v 传入多行文本；两段数据均走 stdin。
-    printf '%s\n' "$_installed" '--' "$_rows" | awk -F '\t' '$0=="--" {rows=1;next} !rows {installed[$1]=1;next} $1 in installed' || die '筛选已安装应用失败'
+      FROM ($list_rows) WHERE $valid_pkg GROUP BY pkg_name ORDER BY pkg_name;
+SQL
+    ) || die '无法读取插帧名单'
+    awk -F '\t' '
+      $0=="--" {rows=1;next}
+      !rows {installed[$1]=1;next}
+      $1 in installed
+      END {if (!rows) exit 2}' <<EOF
+$_lg_installed
+--
+$_lg_rows
+EOF
+    [ "$?" = 0 ] || die '筛选已安装应用失败'
 }
 
 backup_one() {
@@ -76,18 +105,16 @@ backup_one() {
 
 clean_presets() {
     lock_db
+    require_primary_user
     factory_clear
     [ "$PROFILE" != xfold3pro ] || takeover_clear "$1"
     prepare_list rw
     if [ -n "$1" ]; then
         check_pkg "$1"
         where_pkg="pkg_name='$1'"
-        keep_sql=''
+        keep_all=0
     else
-        apps=$(installed) || die '无法确认已安装应用，未清理'
-        [ "$(printf '%s\n' "$apps" | wc -l)" -gt 50 ] && printf '%s\n' "$apps" | grep -qxF "$GC" || die '安装列表不完整，未清理'
-        keep_sql=$(printf '%s\n' "$apps" | awk -v q="'" '/^[A-Za-z0-9_.]+$/ {print "INSERT OR IGNORE INTO keep VALUES(" q $0 q ");"}') || die '无法解析安装列表'
-        [ -n "$keep_sql" ] || die '安装列表异常'
+        keep_all=1
         where_pkg='pkg_name NOT IN (SELECT pkg FROM keep)'
     fi
     if [ "$PROFILE" = xfold3pro ]; then
@@ -97,13 +124,25 @@ clean_presets() {
     mkdir -p "$STATE_DIR/backups" && mkdir "$backup" || die '无法建立备份目录'
     backup_one "$DB" "$backup/support_dimension_list.db"
     if [ "$PROFILE" != xfold2 ]; then backup_one "$FRAME_DB" "$backup/frame_inter_list.db"; fi
-    _out=$(printf '%s\n' ".bail on
+    require_primary_user
+    _out=$(
+      set -o pipefail || exit 1
+      {
+        cat <<SQL || exit 1
+.bail on
 $attach
 PRAGMA temp_store=MEMORY;
 BEGIN IMMEDIATE;
 CREATE TEMP TABLE checks(ok INTEGER NOT NULL CHECK(ok=1));
 CREATE TEMP TABLE keep(pkg TEXT PRIMARY KEY);
-$keep_sql
+SQL
+        if [ "$keep_all" = 1 ]; then
+            installed | awk -v gc="$GC" -v q="'" '
+              /^[A-Za-z0-9_.]+$/ {count++; if ($0==gc) has_gc=1; print "INSERT OR IGNORE INTO keep VALUES(" q $0 q ");"}
+              END {if (count<=50 || !has_gc) exit 1}' || exit 1
+            require_primary_user
+        fi
+        cat <<SQL
 CREATE TEMP TABLE targets AS SELECT DISTINCT pkg_name AS pkg FROM ($list_rows)
 WHERE $valid_pkg AND $where_pkg AND pkg_name NOT IN ($managed_pkgs) AND pkg_name NOT IN ($owned);
 DELETE FROM main.game_dimen WHERE pkg_name IN (SELECT pkg FROM targets) AND $fi_filter;
@@ -111,7 +150,10 @@ $fi_delete
 INSERT OR ROLLBACK INTO checks SELECT NOT EXISTS(SELECT 1 FROM main.game_dimen WHERE pkg_name IN (SELECT pkg FROM targets) AND $fi_filter);
 $fi_check
 COMMIT;
-SELECT count(*) FROM targets;" | db_cli "file:$DB?mode=rw" 2>&1) || die "清理失败：$_out"
+SELECT count(*) FROM targets;
+SQL
+      } | db_cli "file:$DB?mode=rw" 2>&1
+    ) || die "清理失败：$_out"
     case "$_out" in ''|*[!0-9]*) die '未收到有效的清理回执' ;; esac
     [ -z "$1" ] || [ "$_out" = 1 ] || die '该项已变化或并非预置项，请刷新'
     echo "已清理 $_out 个预置应用的插帧配置。备份：$backup"
@@ -119,6 +161,8 @@ SELECT count(*) FROM targets;" | db_cli "file:$DB?mode=rw" 2>&1) || die "清理�
 
 reset_gc() {
     lock_db
+    factory_clear '' reset
+    require_primary_user
     result=$(pm clear --user 0 "$GC" 2>&1) || die "游戏魔盒清空失败：$result"
     [ "$result" = Success ] || die "未确认清空成功：$result"
     # 魔盒已按用户的二次确认重置。隔离三类旧收据，不能凭旧 ID 接管新数据。

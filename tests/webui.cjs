@@ -13,14 +13,24 @@ for (const [,id] of (js+motion).matchAll(/(?:\$|text|action)\('([^']+)'/g)) asse
 assert(!/https?:\/\//.test(html));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const flush = async () => { for (let i=0;i<12;i++) await tick(); };
+// The VM's timers are simulated. A missed dialog can leave the suite awaiting a
+// Promise with no live Node handles; that must never look like a successful run.
+let lastCommand;
+function unfinished() {
+  console.error('WebUI FAIL: unresolved Promise; last mock command:',lastCommand);
+  process.exitCode=1;
+}
 function element() {
   const classes=new Set();
   return {attrs:{},setAttribute(k,v){this.attrs[k]=v;},getAttribute(k){return this.attrs[k];},style:{},dataset:{},parentElement:{dataset:{}},children:[],value:'',classList:{add(...a){a.forEach(c=>classes.add(c));},remove(...a){a.forEach(c=>classes.delete(c));},contains:c=>classes.has(c)},focus(){},
     querySelector(){return this.panel||(this.panel=element());},remove(){if(this.parent)this.parent.children=this.parent.children.filter(x=>x!==this);},
     appendChild(child){ child.parent=this;this.children.push(child); }, set textContent(v){this.valueText=String(v); this.children=[];},get textContent(){return (this.valueText||'')+this.children.map(c=>c.textContent).join('');}};
 }
-const base = {model:'X Fold3 Pro',profile:'xfold3pro',compat:'matched',gw_version:'250008',ini:'1',memc:'1',gw_observer:'no',frame_count:'1',gw_state:'mounted',gw_mode:'auto',nova_supported:'1',delay:4};
-  const v3status = {v3:'1',sr_path:'dimension',nova_memc:'1',nova_sr:'0'};
+const base = {model:'X Fold3 Pro',profile:'xfold3pro',compat:'matched',gw_version:'250008',ini:'1',memc:'1',gw_observer:'no',frame_count:'1',gw_state:'mounted',gw_mode:'auto',nova_supported:'1',delay:4,
+  main_user:'1',can_write:'1',activation:'ready',activation_reason:'verified',ini_mount:'own',ini_token:'a'.repeat(64),ini_bytes:'2048',ini_sha:'c'.repeat(64),declaration:'ready'};
+const backup='/data/adb/vivo-xfold-fi-pd2337/backups/factory-test';
+const v3status = {v3:'1',sr_path:'dimension',nova_memc:'1',nova_sr:'0',
+  factory_state:'active',factory_token:'b'.repeat(64),factory_rows:'6',factory_revoke_rows:'0',factory_backup:backup};
 function v3line(pkg='app.test', label='Test', flags='managed', t={}) {
   const cols=[pkg, label, t.mode || '60-120', flags, t.boost || '60-120', t.power || 'on', t.thermal || 'stock', t.hot || '-', t.cool || '-', t.sr || 'off', t.member || 'absent', t.link || 'unknown', t.monitor || 'unknown', t.enabled || (flags.includes('managed')?'on':'unknown')];
   return cols.join('\t');
@@ -31,6 +41,11 @@ async function start(profile={}, games='', overrides={}) {
   for (const [,id] of html.matchAll(/id="([^"]+)"[^>]*\bhidden/g)) nodes[id].hidden=true;
   for (const [,id] of html.matchAll(/id="([^"]+)"[^>]*\bchecked/g)) nodes[id].checked=true;
   const events={},calls=[],s={...base,...profile},timers=new Map(); let active=0;
+  for (const key of overrides.omitStatus || []) delete s[key];
+  const fields=keys=>keys.filter(k=>Object.hasOwn(s,k)).map(k=>k+'='+s[k]).join('\n');
+  const rows=()=>games.split('\n').filter(Boolean);
+  const isPreset=line=>line.split('\t')[3].split(/\s+/).includes('preset');
+  let presets=[];
   const fire = ms => {
     const due=[...timers].filter(([,delay])=>delay===ms);
     for(const [fn] of due){timers.delete(fn);fn();} return due.length;
@@ -43,15 +58,46 @@ async function start(profile={}, games='', overrides={}) {
     history:{pushState(){},back(){events.popstate();}},ksu:{fullScreen(){},getPackagesInfo:()=>JSON.stringify(overrides.packagesInfo||[{packageName:'app.test',label:"O'Brien"},{package:'com.android.camera',appLabel:'相机'}]),
       exec(cmd,_,callback){
         const m=cmd.match(/^sh \/data\/adb\/modules\/vivo-xfold-frame-interpolation\/bin\/vivo-memc\.sh (.*) 2>&1$/);assert(m,cmd);
-        calls.push(m[1]); assert.equal(++active,1,'commands overlapped');const [op,pkg]=m[1].split(' ');
+        lastCommand=m[1];calls.push(m[1]); assert.equal(++active,1,'commands overlapped');const [op,pkg]=m[1].split(' ');
         let result;
         if (typeof overrides[op]==='function') result=overrides[op](pkg, m[1], patch);
         else if (op in overrides) result=overrides[op];
-        else if (op==='status' || op==='entry-status') result=[0,(op==='entry-status' ? 'entry_stop='+(overrides.entryStop||'idle')+'\n' : '')+Object.entries(s).map(([k,v])=>k+'='+v).join('\n')];
+        else if (op==='status' || op==='entry-status') result=[0,(op==='entry-status' ? 'entry_stop='+(overrides.entryStop||'idle')+'\n' : '')+fields(Object.keys(s))];
+        else if (op==='ini-status') result=[0,fields(['ini_mount','ini_token','ini_bytes','ini_sha','declaration','activation','activation_reason'])];
+        else if (op==='reapply-cap') {
+          assert.equal(m[1],'reapply-cap '+s.ini_token);
+          const ready=s.declaration==='ready';
+          if (!ready) Object.assign(s,{ini:'1',declaration:'ready',ini_mount:'own',activation:'ready',activation_reason:'verified'});
+          if (s.activation==='failed' || s.activation==='unknown' && s.activation_reason==='unverified') Object.assign(s,{activation:'ready',activation_reason:'verified'});
+          result=[0,ready?'已声明插帧能力，无需软重启':'已补齐声明，已请求重载系统界面'];
+        }
+        else if (op==='factory-status') {
+          if (s.factory_state==='active') {
+            const originals=new Set(presets.map(line=>line.split('\t')[0]));
+            s.factory_revoke_rows=String(rows().filter(line=>originals.has(line.split('\t')[0]) && line.split('\t')[3].split(/\s+/).includes('managed')).length);
+          }
+          result=[s.factory_state==='conflict'?1:0,fields(['factory_state','factory_token','factory_backup','factory_rows','factory_revoke_rows'])];
+        }
+        else if (op==='factory-prepare' || op==='factory-restore') {
+          assert.equal(m[1],op+' '+s.factory_token+' --confirmed');
+          if (op==='factory-prepare') {
+            assert(['needs-confirm','restored'].includes(s.factory_state));
+            presets=rows().filter(isPreset);
+            games=rows().filter(line=>!isPreset(line)).join('\n');
+            Object.assign(s,{factory_state:'active',factory_token:'d'.repeat(64),factory_rows:String(presets.length),factory_revoke_rows:'0',factory_backup:backup});
+          } else {
+            assert.equal(s.factory_state,'active');
+            const original=new Set(presets.map(line=>line.split('\t')[0]));
+            const revoke=rows().filter(line=>original.has(line.split('\t')[0]) && line.split('\t')[3].split(/\s+/).includes('managed')).length;
+            games=rows().filter(line=>!original.has(line.split('\t')[0])).concat(presets).join('\n');
+            Object.assign(s,{factory_state:'restored',factory_token:'e'.repeat(64),factory_rows:String(presets.length),factory_revoke_rows:String(revoke)});
+          }
+          result=[0,'factory=verified\naction='+op.slice('factory-'.length)+'\nbackup='+s.factory_backup];
+        }
         else if (op==='games') result=[0,games];
         else if (op==='installed') result=[0,'app.test\ncom.android.camera\n;bad\n'];
         else if (op==='add'){
-          if (s.v3==='1') games=v3line(pkg, 'Test');
+          if (s.v3==='1') games=rows().filter(line=>!line.startsWith(pkg+'\t')).concat(v3line(pkg,'Test')).join('\n');
           else games=`${pkg}\tTest\t60-120\tpower`;
           result=[0,s.profile!=='xfold2'?'frame_sync=verified count=1':'added'];
         }
@@ -66,12 +112,6 @@ async function start(profile={}, games='', overrides={}) {
           patch(pkg,c=>{ c[4]=a[2]; c[5]=a[3]; c[6]=a[4]; c[7]=a[5]; c[8]=a[6]; c[13]=a[7]; });
           result=[0,'frame_sync=verified count=1'];
         }
-        else if (op==='takeover'){
-          assert.equal(m[1],'takeover '+pkg+' --confirmed '+games.split('\n').find(r=>r.startsWith(pkg+'\t')).split('\t')[9]);
-          let sr;
-          patch(pkg,c=>{assert.equal(c[3],'preset');sr=c[9]==='vendor'?'owned':'off';c.splice(2,12,'60-120','managed','60-120','on','stock','-','-',sr,c[10],'ok','unknown','on');});
-          result=[0,'takeover=verified\nbackup=/data/adb/vivo-xfold-fi-pd2337/backups/takeover-test\nsr='+sr];
-        }
         else if (op==='member'){
           const a=m[1].split(' ');
           if (a[2]==='join') patch(pkg,c=>{ c[10]='owned'; c[11]='ok'; });
@@ -83,7 +123,7 @@ async function start(profile={}, games='', overrides={}) {
           patch(pkg,c=>{ c[9]=a[2]==='on'?'owned':'off'; });
           result=[0,a[2]==='on'?'已开启超分':'已关闭超分'];
         }
-        else if (['prune','reset-gc','restart-gc','reapply-cap'].includes(op)) result=[0,'ok'];
+        else if (['prune','reset-gc','restart-gc'].includes(op)) result=[0,'ok'];
         else result=[1,'unexpected: '+op];
         if (['member','sr'].includes(op) && !result[0]) games=games.split('\n').filter(line=>{
           const f=line.split('\t');return f[3]!=='extra'||f[9]==='owned'||f[10]==='owned';
@@ -91,7 +131,7 @@ async function start(profile={}, games='', overrides={}) {
         if (overrides.inline && ['configure','sr'].includes(op) && result[0]===0) {
           result=[0,result[1]+'\nsaved_row='+(games.split('\n').find(line=>line.startsWith(pkg+'\t'))||'')];
         }
-        const send=()=>{active--;ctx[callback](...result);};
+        const send=()=>{active--;if(typeof ctx[callback]==='function') ctx[callback](...result);};
         if (op===overrides.hold) { overrides.release=send; } else queueMicrotask(send);
       }}};
   ctx.window=ctx;
@@ -99,10 +139,20 @@ async function start(profile={}, games='', overrides={}) {
   return {n:nodes,calls,events,s,overrides,fire};
 }
 const game='app.test\tTest\t60-120\tpower';
-const rowOf = (n,pkg) => n.gameList.children.find(c=>c.children[0] && c.children[0].children.some(x=>x.textContent===pkg)) || n.gameList.children[0];
-const candOf = (n,pkg) => n.candidateList.children.find(r=>r.children[0] && r.children[0].children.some(x=>x.textContent===pkg));
+const rowOf = (n,pkg) => n.gameList.children.find(c=>c.dataset.pkg===pkg);
+const candOf = (n,pkg) => n.candidateList.children.find(c=>c.dataset.pkg===pkg);
 const btn = (el,label) => el.children.find(c=>c.textContent===label);
-(async()=>{
+async function confirmBoth({n,calls},scope) {
+  await tick(); // queued status probe, then the first dialog
+  assert.equal(n.mask.hidden,false);assert.match(n.dlgTitle.textContent,/1\/2/);assert.match(n.dlgBody.textContent,scope);
+  const bodies=[n.dlgBody.textContent],before=calls.slice();
+  n.dlgOk.onclick();await tick();assert.match(n.dlgTitle.textContent,/2\/2/);assert.deepEqual(calls,before);
+  bodies.push(n.dlgBody.textContent);n.dlgOk.onclick();await tick();return bodies.join('\n');
+}
+module.exports={start,confirmBoth,flush,tick};
+if (require.main===module) {
+  process.once('beforeExit',unfinished);
+  (async()=>{
   for(const profile of ['xfold2','xfold3pro','xfold6']) {
     const fold2=profile==='xfold2';
     const {n,calls,events}=await start({profile,model:fold2?'X Fold2':'X Fold3 Pro'});
@@ -146,15 +196,35 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
   assert.deepEqual(gw.calls.slice(-2),['restart-gc','status']);assert.match(gw.n.toast.textContent,/核对侧栏/);
   assert.equal(gw.n.toast.hidden,false);await gw.n.btnRefresh.onclick();assert.equal(gw.n.toast.hidden,false);
   assert.equal(gw.fire(4200),1);assert.equal(gw.n.toast.hidden,true);
-  for(const ini of ['1','unknown']) {
-    const ready=await start({ini},game);assert(ready.n.btnReapply.disabled);
+  for(const ini of ['1','unknown','0']) {
+    const ready=await start({ini,ini_mount:ini==='0'?'unknown':'own'},game);assert(ready.n.btnReapply.disabled);
     await ready.n.btnReapply.onclick();
-    assert(!ready.calls.includes('reapply-cap'));
+    assert.deepEqual(ready.calls,['entry-status','games']);
   }
-  const absent=await start({ini:'0'},game,{ 'reapply-cap':[0,'已声明插帧能力，无需软重启'] });
-  assert(!absent.n.btnReapply.disabled);
-  const reapply=absent.n.btnReapply.onclick();if(!absent.n.mask.hidden) absent.n.dlgOk.onclick();await reapply;
-  assert(absent.calls.includes('reapply-cap'));assert.match(absent.n.toast.textContent,/无需软重启/);
+  const missing={ini:'0',ini_mount:'none',declaration:'missing',activation:'unknown',activation_reason:'not_declared'};
+  {
+    const x=await start(missing,game);const {n,calls}=x;
+    assert(!n.btnReapply.disabled);
+    let p=n.btnReapply.onclick();await tick();assert.match(n.dlgTitle.textContent,/1\/2/);
+    n.dlgCancel.onclick();await p;assert.deepEqual(calls,['entry-status','games','ini-status']);
+    x.s.ini_token='f'.repeat(64); // must use the fresh probe, not the cached token
+    p=n.btnReapply.onclick();await confirmBoth(x,/末尾追加/);await p;
+    assert.deepEqual(calls.slice(3),['ini-status','reapply-cap '+x.s.ini_token,'status']);
+    assert.match(n.toast.textContent,/已补齐声明/);assert(n.btnReapply.disabled && n.mask.hidden);
+  }
+  {
+    const x=await start({ini_mount:'foreign',activation:'unknown',activation_reason:'external'},game);
+    assert.deepEqual(x.calls,['entry-status','games','ini-status']);
+    await confirmBoth(x,/不改写配置、不重启框架/);
+    assert.deepEqual(x.calls.slice(3),['reapply-cap '+base.ini_token,'status']);
+    assert.match(x.n.toast.textContent,/无需软重启/);assert.match(x.n.toast.textContent,/GameWatch 和游戏名单/);assert(x.n.mask.hidden && !x.n.btnRefresh.disabled && x.n.btnReapply.disabled);
+  }
+  {
+    const x=await start(missing,game,{'reapply-cap':[0,'已补齐声明']});
+    const p=x.n.btnReapply.onclick();await confirmBoth(x,/当前配置缺少/);
+    assert.match(x.n.dlgBody.textContent,/未确认新增声明生效/);assert.equal(x.calls.at(-1),'status');
+    x.n.dlgOk.onclick();await p;assert(!x.n.btnReapply.disabled);
+  }
   assert(html.includes('class="bar"') && html.includes('class="card status-card"') && html.includes('class="card import-card"'));
   assert.match(html,/<input id="joinMember"[^>]*checked/);
   const css = fs.readFileSync(path.join(web,'style.css'),'utf8');
@@ -177,6 +247,11 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
   assert.match(inconsistent.n.guide.textContent,/专表为空/);
   await inconsistent.n.btnRefresh.onclick();
   assert.deepEqual(inconsistent.calls,['entry-status','games','status','games']);
+  {
+    const x=await start({},game,{omitStatus:['main_user','can_write','activation','activation_reason']});
+    assert(!x.n.importCard.disabled,'old status without new fields keeps compatible writes');
+    assert.deepEqual(x.calls,['entry-status','games']);
+  }
   const db=await start({frame_count:'pending'});assert(db.n.importCard.disabled);assert.deepEqual(db.calls,['entry-status']);
   for(const [result,reason] of [[[1,'','busy '+ 'x'.repeat(500)+'END'],/END/],[[0,'added\nframe_sync_warn=bad'],/frame_sync_warn/],[[0,'Runtime error: NOT NULL'],/NOT NULL/],[[0,'added'],/双库/]]) {
     const {n}=await start({},'',{add:result});await n.importCard.onclick();const done=n.candidateList.children[0].children[1].onclick();await tick();assert.match(n.dlgBody.textContent,reason);assert.equal(n.gameCount.textContent,'0');n.dlgOk.onclick();await done;
@@ -199,7 +274,7 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
     assert(btn(c.children[2],'配置')); assert(btn(c.children[2],'移除'));
   }
   const open = ({n},pkg='app.test')=>btn(rowOf(n,pkg).children[2],'配置').onclick();
-  const actions = x=>x.calls.filter(cmd=>/^(configure|sr|takeover|member) /.test(cmd));
+  const actions = x=>x.calls.filter(cmd=>/^(configure|sr|takeover|member|factory-prepare|factory-restore) /.test(cmd));
   const changed = async (x,ms=180)=>{assert.equal(x.fire(ms),1);await flush();};
   {
     const x=await start({...v3status,compat:'untested',gc_version:'1500802',gw_version:'250009'},v3line(),{inline:true});
@@ -268,20 +343,88 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
     const x=await start({...v3status,sr_path:path},v3line('app.test','Test','managed',{sr}));open(x);
     assert(x.n.srBtn.disabled && !x.n.srReason.hidden);assert(!x.n.fiBtn.disabled);x.n.srBtn.onclick();assert.deepEqual(actions(x),[]);
   }
-  for (const sr of ['vendor','off']) {
-    const x=await start(v3status,v3line('app.test','Test','preset',{sr,member:'existing',link:'ok'}));const {n}=x;open(x);
-    assert(!n.takeoverArea.hidden && !n.takeoverBtn.disabled);assert(n.fiBtn.disabled);
-    let p=n.takeoverBtn.onclick();assert.match(n.dlgTitle.textContent,/1\/2/);n.dlgCancel.onclick();await p;assert.deepEqual(actions(x),[]);
-    p=n.takeoverBtn.onclick();n.dlgOk.onclick();assert.match(n.dlgTitle.textContent,/2\/2/);assert.match(n.dlgBody.textContent,/不提供恢复/);
-    x.events.popstate();await p;assert.deepEqual(actions(x),[]);
-    p=n.takeoverBtn.onclick();n.dlgOk.onclick();assert.deepEqual(actions(x),[]);n.dlgOk.onclick();await p;
-    assert.deepEqual(actions(x),['takeover app.test --confirmed '+sr]);assert(n.takeoverArea.hidden && n.takeoverBtn.hidden);
-    assert(!n.fiBtn.disabled && !n.fiOptions.hidden);assert.equal(n.srOptions.hidden,sr==='off');assert.match(n.toast.textContent,/备份/);
+  // The preset detail entry now opens global factory management, not a per-app takeover.
+  const preset=v3line('app.test','Test','preset',{sr:'vendor',member:'existing',link:'ok'});
+  const restored={...v3status,factory_state:'restored'};
+  for (const [profile,button,kind] of [[missing,'btnReapply','ini'],[restored,'btnFactoryPrepare','factory']]) {
+    const x=await start(profile);
+    x.s[kind+'_token']='-'; // invalidated between the initial status and the confirmation probe
+    const p=x.n[button].onclick();await tick();
+    assert.match(x.n.dlgTitle.textContent,/未能确认结果/);x.n.dlgOk.onclick();await p;
+    assert.deepEqual(x.calls,['entry-status','games',kind+'-status']);
   }
-  for (const failure of [[1,'ERROR: 备份失败'],[0,'takeover=verified\nbackup=/tmp/bak\nsr=owned']]) {
-    const x=await start(v3status,v3line('app.test','Test','preset',{sr:'vendor'}),{takeover:failure});open(x);const {n}=x;
-    const p=n.takeoverBtn.onclick();n.dlgOk.onclick();n.dlgOk.onclick();await flush();
-    assert.match(n.dlgBody.textContent,/备份失败|接管回读未确认/);n.dlgOk.onclick();await p;assert(n.fiBtn.disabled);assert.equal(actions(x).length,1);
+  {
+    const x=await start({...v3status,factory_state:'needs-confirm',factory_backup:'-',factory_rows:'6'},
+      [preset,v3line('other.test','Other','preset',{sr:'off'}),v3line('keep.test','Keep')].join('\n'));
+    const {n,calls}=x;
+    assert.deepEqual(calls,['entry-status','games']);assert(n.btnPrune.hidden && !n.factoryArea.hidden);
+    assert.match(n.dlgTitle.textContent,/1\/2/);assert.match(n.dlgBody.textContent,/目标行数：6/);
+    n.dlgCancel.onclick();await tick();assert.deepEqual(actions(x),[]);assert(!n.btnFactoryPrepare.disabled);
+    let p=n.btnFactoryPrepare.onclick();await tick();n.dlgOk.onclick();assert.match(n.dlgTitle.textContent,/2\/2/);
+    assert.match(n.dlgBody.textContent,/校验备份/);x.events.popstate();await p;assert.deepEqual(actions(x),[]);
+
+    open(x);assert(!n.takeoverArea.hidden && !n.takeoverBtn.disabled);assert(n.fiBtn.disabled);
+    const fresh='f'.repeat(64);x.s.factory_token=fresh;
+    p=n.takeoverBtn.onclick();await tick();assert(n.detailSheet.hidden);assert.deepEqual(actions(x),[]);
+    await confirmBoth(x,/全部原厂插帧、节能和超分/);
+    const prepare='factory-prepare '+fresh+' --confirmed';
+    assert.deepEqual(calls.slice(-4),['factory-status',prepare,'status','games']);
+    assert.equal(n.dlgTitle.textContent,'处理完成');assert(n.dlgBody.textContent.includes(backup));
+    assert.deepEqual(n.gameList.children.map(c=>c.dataset.pkg),['keep.test']);
+    n.dlgOk.onclick();await p;assert(n.btnFactoryPrepare.hidden && !n.btnFactoryRestore.hidden && !n.btnFactoryRestore.disabled);
+
+    // Import an overlapping app; restore must return its preset without losing unrelated imports.
+    n.joinMember.checked=false;await n.importCard.onclick();await candOf(n,'app.test').children[1].onclick();x.events.popstate();
+    open(x);assert(!n.fiBtn.disabled && !n.fiOptions.hidden && n.takeoverArea.hidden && n.takeoverBtn.hidden);x.events.popstate();
+    const restore='factory-restore '+x.s.factory_token+' --confirmed';
+    p=n.btnFactoryRestore.onclick();const restorePrompt=await confirmBoth(x,/撤回与原厂范围重叠/);
+    assert.deepEqual(calls.slice(-4),['factory-status',restore,'status','games']);
+    assert.equal(n.dlgTitle.textContent,'处理完成');assert(n.dlgBody.textContent.includes(backup));
+    assert.match(n.dlgBody.textContent,/数据库核对不代表游戏缓存已刷新/);assert.match(n.dlgBody.textContent,/重启游戏助手/);
+    assert.match(restorePrompt,/恢复目标行数：2/);assert.match(restorePrompt,/撤销 1 条重叠模块记录/);
+    n.dlgOk.onclick();await p;assert(n.btnFactoryRestore.hidden && !n.btnFactoryPrepare.hidden && !n.btnFactoryPrepare.disabled);
+    assert.equal(n.gameCount.textContent,'3');assert(rowOf(n,'keep.test'));
+    assert.match(rowOf(n,'app.test').textContent,/原厂记录/);assert.match(rowOf(n,'other.test').textContent,/原厂配置/);
+    assert.deepEqual(actions(x),[prepare,restore]);assert(n.mask.hidden);
+    assert.equal(calls.filter(c=>c.startsWith('factory-prepare ')).length,1,'restore must not auto-reprepare');
+    p=n.btnFactoryPrepare.onclick();await confirmBoth(x,/全部原厂插帧/);
+    assert.equal(calls.filter(c=>c.startsWith('factory-prepare ')).length,2,'restored state should allow manual re-enable');
+    assert.equal(n.dlgTitle.textContent,'处理完成');n.dlgOk.onclick();await p;
+  }
+  for (const [failure,why] of [[[1,'ERROR: 备份失败'],/备份失败/],
+      [[0,'factory=verified\naction=prepare\nbackup='+backup],/未确认原厂配置处理结果/]]) {
+    const x=await start(restored,preset,{'factory-prepare':failure});const {n}=x;
+    const p=n.btnFactoryPrepare.onclick();await confirmBoth(x,/全部原厂插帧/);
+    assert.deepEqual(x.calls.slice(-4),['factory-status','factory-prepare '+restored.factory_token+' --confirmed','status','games']);
+    assert.match(n.dlgBody.textContent,why);n.dlgOk.onclick();await p;open(x);assert(n.fiBtn.disabled);assert.equal(actions(x).length,1);
+  }
+  {
+    const x=await start(restored,preset,{'factory-prepare':()=>{
+      x.s.factory_state='refilled';x.s.factory_token='-';
+      return [1,'ERROR: factory 状态或 token 已变化，请刷新 WebUI 后重新确认'];
+    }});
+    const p=x.n.btnFactoryPrepare.onclick();await confirmBoth(x,/全部原厂插帧/);
+    assert.deepEqual(x.calls.slice(-2),['status','games']);assert.equal(actions(x).length,1);
+    assert.match(x.n.dlgBody.textContent,/已变化/);assert.match(x.n.factoryInfo.textContent,/保留现有备份/);
+    x.n.dlgOk.onclick();await p;assert(x.n.btnFactoryPrepare.hidden && x.n.btnFactoryRestore.hidden);
+    assert(x.n.btnResetGc.disabled && x.n.btnPrune.disabled && !x.n.btnRestartGc.disabled);
+    const del=btn(rowOf(x.n,'app.test').children[2],'移除');assert(del.disabled);
+    await del.onclick();await x.n.btnResetGc.onclick();assert(x.n.mask.hidden);assert.equal(actions(x).length,1);
+  }
+  {
+    const x=await start(restored,preset,{'factory-status':()=>{
+      x.s.factory_state='conflict';x.s.factory_reason='plan';x.s.factory_token='-';
+      return [1,'factory_state=conflict\nfactory_reason=plan'];
+    }});
+    const p=x.n.btnFactoryPrepare.onclick();await flush();
+    assert.deepEqual(x.calls.slice(-3),['factory-status','status','games']);assert.deepEqual(actions(x),[]);
+    assert.match(x.n.factoryInfo.textContent,/备份恢复计划/);
+    x.n.dlgOk.onclick();await p;assert(x.n.importCard.disabled);
+  }
+  for (const factory_state of ['active','needs-confirm','restored']) {
+    const x=await start({...v3status,factory_state,factory_rows:'0'});
+    assert(x.n.btnFactoryPrepare.hidden && x.n.btnFactoryRestore.hidden && x.n.mask.hidden);
+    assert.deepEqual(x.calls,['entry-status','games']);
   }
   for (const [op,result,pattern] of [
     ['configure',[0,'frame_sync=verified count=1'],/档位与回读不一致/],['configure',[1,'ERROR: 保存失败'],/保存失败/],
@@ -298,8 +441,94 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
     assert(!x.n.srOptions.hidden);assert.match(html,/若原始分辨率较高，开启超分可能导致清晰度下降。/);
     x.n.srBtn.onclick();assert(x.n.srOptions.hidden);await changed(x);assert(!x.n.fiBtn.disabled);
   }
+  // User identity and per-device write channel fail closed; non-main users never request lists.
+  for (const identity of ['0','unknown']) {
+    const x=await start({...v3status,main_user:identity,can_write:'0',factory_state:'needs-confirm'},v3line());
+    assert.deepEqual(x.calls,['entry-status']);
+    assert.match(x.n.capBadge.textContent,/非主用户|不可写/);
+    assert(x.n.accessNote.textContent.length>0 && !x.n.accessNote.hidden);
+    assert(x.n.importCard.disabled && x.n.btnRestartGc.disabled && x.n.btnResetGc.disabled);
+    assert(x.n.btnFactoryPrepare.disabled);assert(x.n.mask.hidden);
+    await x.n.importCard.onclick();await x.n.btnRestartGc.onclick();await x.n.btnFactoryPrepare.onclick();
+    assert.deepEqual(x.calls,['entry-status']);assert(x.n.mask.hidden);
+  }
+  {
+    const x=await start({...v3status,main_user:'1',can_write:'0'},v3line());
+    assert.deepEqual(x.calls,['entry-status','games']);
+    assert(x.n.importCard.disabled && x.n.btnRestartGc.disabled);
+    assert(btn(rowOf(x.n,'app.test').children[2],'配置').disabled);
+    await x.n.btnRestartGc.onclick();await x.n.importCard.onclick();
+    assert.deepEqual(x.calls,['entry-status','games']);assert(x.n.mask.hidden);
+  }
+  {
+    const empty=await start({...v3status,factory_state:'empty',factory_token:'-',factory_rows:'0'});
+    assert(!empty.n.factoryArea.hidden && empty.n.btnFactoryPrepare.hidden && empty.n.btnFactoryRestore.hidden);
+    assert.match(empty.n.factoryInfo.textContent,/没有可处理的原厂规则/);
+    assert(!empty.calls.includes('factory-prepare'));
+    const refill=await start({...v3status,factory_state:'refilled',factory_rows:'3'},'',{installed:[0,'app.test\n']});
+    assert(refill.n.btnFactoryPrepare.hidden && refill.n.btnFactoryRestore.hidden);
+    assert.match(refill.n.factoryInfo.textContent,/保留现有备份/);assert.match(refill.n.factoryInfo.textContent,/普通无冲突目标/);
+    await refill.n.importCard.onclick();await candOf(refill.n,'app.test').children[1].onclick();
+    assert(refill.calls.some(c=>c.startsWith('add app.test ')));
+    assert.equal(refill.calls.filter(c=>c.startsWith('factory-prepare ')).length,0);
+  }
+  for (const [state,reason] of [['pending','hal_wait'],['unknown','ownership_unknown']]) {
+    const x=await start({...base,activation:state,activation_reason:reason},game);
+    assert(x.n.btnReapply.disabled);await x.n.btnReapply.onclick();
+    assert.deepEqual(x.calls,['entry-status','games']);assert(x.n.mask.hidden);
+    assert.match(x.n.capBadge.textContent,/激活中|未确认/);
+  }
+  {
+    const x=await start({...base,activation:'unknown',activation_reason:'unverified'},game);
+    assert(!x.n.btnReapply.disabled);assert.equal(x.n.btnReapply.textContent,'确认能力激活');
+    const p=x.n.btnReapply.onclick();await confirmBoth(x,/没有可核验的激活回执/);
+    await p;assert.equal(x.s.activation,'ready');assert.equal(x.calls.at(-2),'reapply-cap '+base.ini_token);
+    assert.match(x.n.toast.textContent,/能力激活已回读确认/);
+  }
+  {
+    const x=await start({...base,activation:'failed',activation_reason:'hal_timeout'},game);
+    const {n,calls}=x;assert(!n.btnReapply.disabled);assert.equal(n.btnReapply.textContent,'重试能力激活');
+    assert.match(n.capBadge.className,/badge-bad/);assert.match(n.guide.textContent,/HAL 激活超时/);
+    x.s.ini_token='f'.repeat(64); // ini-status must replace the cached status token
+    const p=n.btnReapply.onclick();await confirmBoth(x,/可能立即软重启/);
+    assert.match(n.dlgBody.textContent,/当前应用会中断/);assert.match(n.dlgBody.textContent,/请保存工作/);
+    assert.doesNotMatch(n.dlgBody.textContent,/[a-f0-9]{64}/i);
+    await p;
+    assert.deepEqual(calls.slice(2),['ini-status','reapply-cap '+'f'.repeat(64),'status']);
+    assert.equal(x.s.activation,'ready');assert(n.btnReapply.disabled);assert.match(n.toast.textContent,/能力激活已回读确认/);
+  }
+  {
+    const x=await start({...base,activation:'failed',activation_reason:'interrupted'},game);
+    let p=x.n.btnReapply.onclick();await tick();x.n.dlgOk.onclick();x.n.dlgCancel.onclick();await p;
+    assert(!x.calls.some(c=>c.startsWith('reapply-cap ')));
+    x.s.ini_mount='unknown';x.s.activation='unknown';x.s.activation_reason='ownership_unknown';
+    p=x.n.btnReapply.onclick();await tick();assert.match(x.n.dlgBody.textContent,/已变化/);
+    x.n.dlgOk.onclick();await p;assert(x.n.btnReapply.disabled && !x.calls.some(c=>c.startsWith('reapply-cap ')));
+  }
+  {
+    const x=await start({...base,activation:'failed',activation_reason:'zygote_timeout'},game,{'reapply-cap':[0,'activated']});
+    const p=x.n.btnReapply.onclick();await confirmBoth(x,/Zygote 激活超时/);
+    assert.match(x.n.dlgBody.textContent,/能力激活仍失败/);assert.equal(x.s.activation,'failed');
+    x.n.dlgOk.onclick();await p;assert(!x.n.btnReapply.disabled);
+  }
+  {
+    const x=await start({...v3status,factory_rows:'2',factory_revoke_rows:'1'},preset,{'factory-status':[0,'factory_state=active\nfactory_token='+v3status.factory_token+'\nfactory_rows=2\nfactory_backup='+backup]});
+    const p=x.n.btnFactoryRestore.onclick();await flush();
+    assert.match(x.n.dlgBody.textContent,/原厂配置状态已变化/);
+    assert(!x.calls.some(c=>c.startsWith('factory-restore ')));
+    x.n.dlgOk.onclick();await p;
+  }
   // ---------- v3 import: default checkbox, linkage, partial failure, system rules ----------
   const inst=[0,'app.test\ncom.vivo.gallery\ncom.android.camera\ncom.vivo.other\n'];
+  const conflict={...v3status,factory_state:'conflict',factory_token:'-'};
+  for (const profile of [conflict,{...conflict,factory_reason:'identity'},{...conflict,factory_reason:'digest'},
+                         {...conflict,factory_reason:'oem_rows'},{...conflict,factory_reason:'plan'}]) {
+    const {n,calls}=await start(profile);
+    assert(n.btnFactoryPrepare.hidden && n.btnFactoryRestore.hidden);
+    if (profile.factory_reason) assert(n.factoryInfo.textContent.includes(profile.factory_reason));
+    assert(n.importCard.disabled); await n.importCard.onclick();
+    assert.deepEqual(calls,['entry-status','games']);
+  }
   {
     const {n,calls}=await start(v3status, '', {installed:inst});
     n.joinMember.checked=true;
@@ -309,8 +538,28 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
     const mi=calls.indexOf('member app.test join');
     assert(ai>=0 && mi>ai);
     assert(calls.some(x=>x==='status') && calls.filter(x=>x==='games').length>=2);
-    assert.match(n.toast.textContent,/已核对魔盒名单/);
+    assert.match(n.toast.textContent,/数据库名单已核对/);assert.match(n.toast.textContent,/离开游戏后/);assert.match(n.toast.textContent,/重启游戏助手/);
+    assert.match(n.toast.textContent,/不代表游戏缓存已刷新/);assert(!calls.includes('restart-gc'));
     assert.doesNotMatch(rowOf(n,'app.test').children[1].textContent,/成员/);
+  }
+  {
+    const x=await start(v3status,preset,{installed:[0,'app.test\n']});
+    await x.n.importCard.onclick();
+    const candidate=candOf(x.n,'app.test');
+    assert.equal(candidate.children[1].textContent,'原厂预置 · 尚未导入模块');
+    assert(candidate.children.every(c=>typeof c.onclick!=='function'));
+  }
+  {
+    const x=await start(v3status,'',{installed:[0,'app.test\n'],hold:'add'});
+    await x.n.importCard.onclick();
+    const p=candOf(x.n,'app.test').children[1].onclick();await flush();
+    assert.equal(x.calls.at(-1).split(' ')[0],'add');
+    assert.equal(x.fire(30000),1);
+    x.overrides.hold=null;x.overrides.release();await flush();
+    assert.match(x.n.dlgBody.textContent,/等待管理器超过 30 秒/);
+    assert.match(x.n.dlgBody.textContent,/勿重复操作/);
+    assert.doesNotMatch(x.n.toast.textContent,/已导入/);
+    x.n.dlgOk.onclick();await p;
   }
   {
     const {n,calls}=await start(v3status, '', {installed:inst});
@@ -417,8 +666,9 @@ const btn = (el,label) => el.children.find(c=>c.textContent===label);
     assert(!n.fiBtn.disabled && !n.srBtn.disabled && n.takeoverArea.hidden);
   }
   {
-    const x=await start(v3status,v3line('com.android.camera','相机','preset',{sr:'vendor'}));
+    const x=await start(restored,v3line('com.android.camera','相机','preset',{sr:'vendor'}));
     const bar=x.n.gameList.children[0].children[2];assert(!btn(bar,'移除') && !btn(bar,'配置'));
   }
-  console.log('WebUI PASS: startup once, responsive 2x2 summaries, themes, coalesced writes, in-flight changes, closed-page flush, ownership, confirmation, recovery and readback');
-})().catch(e=>{console.error(e);process.exitCode=1;});
+  console.log('WebUI PASS: legacy compatibility, user/write guards, activation retry, factory prepare/restore/re-enable, stale and conflicting states, cache guidance, timeout, responsive summaries, autosave and readback');
+  })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>process.off('beforeExit',unfinished));
+}

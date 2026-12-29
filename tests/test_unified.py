@@ -16,7 +16,7 @@ getprop(){
         ro.build.version.sdk) echo "${SDK_MOCK-37}" ;;
         ro.vivo.product.version) echo "${ROM_MOCK-PD2337B_A_17.3.9.2.W10.V000L1}" ;;
         persist.vivo.displayic.ver) echo "${IC_MOCK-NT72327_IC3.0_V3.5}" ;;
-        ro.vivo.product.overseas) echo no ;;
+        ro.vivo.product.overseas) echo "${OVERSEAS_MOCK-no}" ;;
     esac
 }
 dumpsys(){
@@ -145,24 +145,40 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
 
     def test_stable_compatibility_messages(self):
         src=self.prelude+ENTRY_MOCK+script('customize.sh')
-        for options,want in [({},'版本均匹配'),({'CUBE_MOCK':'1500703'},'游戏魔盒=1500703（验证版本 1500702）'),
-                             ({'CUBE_MOCK':'1500802'},'游戏魔盒=1500802（验证版本 1500702）'),
+        for options,want in [({},'版本均匹配'),({'CUBE_MOCK':'1500703'},'游戏魔盒=1500703（验证版本 1500702 / 1500802）'),
+                             ({'CUBE_MOCK':'1500802'},'版本均匹配'),
+                             ({'CUBE_MOCK':'1500802x'},'游戏魔盒=未知（验证版本 1500702 / 1500802）'),
+                             ({'CUBE_MOCK':'1500803'},'游戏魔盒=1500803（验证版本 1500702 / 1500802）'),
                              ({'WATCH_MOCK':'250009'},'GameWatch=250009（验证版本 250008）'),
                              ({'WATCH_MOCK':'250008x'},'GameWatch=未知（验证版本 250008）'),
                              ({'MOCK_FAIL':'dumpsys'},'游戏魔盒=未知'),({'SDK_MOCK':'36'},'SDK=36（验证版本 37）'),
-                             ({'ROM_MOCK':'other'},'ROM=other（验证版本 PD2337B_A_17.3.9.2.W10.V000L1）'),
+                             ({'ROM_MOCK':'other'},'ROM=other（验证版本 PD2337B_A_17.3.9.2.W10.V000L1 / PD2337B_A_17.3.10.0.W10.V000L1）'),
                              ({'MODEL':'PD2266'},'尚无已验证'),({'MODEL':'PD2545'},'尚无已验证')]:
             with self.subTest(options=options):
                 output=shell(src,self.root,**options)
                 log=(self.root/'install.log').read_text('utf8').splitlines()[-1]
                 for result in (output,log):
-                    self.assertIn('v3.1.0 profile=',result)
-                    self.assertIn('compat='+('untested' if options else 'matched'),result)
+                    self.assertIn('v3.1.2 profile=',result)
+                    self.assertIn('compat='+('matched' if want=='版本均匹配' else 'untested'),result)
                     self.assertIn(want,result)
                     self.assertIn('可能会软重启',result)
                     self.assertIn('安装不保证实际插帧',result)
-                    if not options:self.assertNotRegex(result,'不兼容|未经验证|不匹配')
+                    if want=='版本均匹配':self.assertNotRegex(result,'不兼容|未经验证|不匹配')
                 self.assertIn('热安装',output)
+
+    def test_verified_ota_installs_and_entry_have_no_false_version_warning(self):
+        opts={'ROM_MOCK':'PD2337B_A_17.3.10.0.W10.V000L1','CUBE_MOCK':'1500802','WATCH_MOCK':'250008'}
+        for hot in ('true','false'):
+            src=self.prelude+ENTRY_MOCK+'\nKSU_HAS_HOT_INSTALL='+hot+'\n'+script('customize.sh')
+            out=shell(src,self.root,**opts)
+            for text in (out,(self.root/'install.log').read_text('utf8').splitlines()[-1]):
+                self.assertIn('GC=1500802 GW=250008 compat=matched',text)
+                self.assertIn('版本均匹配',text)
+                self.assertNotIn('未经验证',text)
+                self.assertIn('*** 设备可能会软重启',text)
+        src=script('profiles/device.sh')+'\nLOG=./verified-entry.log\nselect_device && webui_entry_stop\n'
+        self.assertEqual(shell(self.prelude+ENTRY_MOCK+src,self.root,MOCK_FAIL='idle',**opts).strip(),'entry_stop=idle')
+        self.assertFalse((self.root/'verified-entry.log').exists())
 
     def test_pro_requires_takeover_payload(self):
         (self.root/'bin/v3-takeover.sh').write_bytes(b'')
@@ -187,6 +203,15 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
         self.check_entry('stopped',MOCK_FAIL='delayed')
         self.check_entry('idle',MOCK_FAIL='idle')
 
+    def test_ota_173100_is_exact_and_still_requires_two_idle_samples(self):
+        opts={'ROM_MOCK':'PD2337B_A_17.3.10.0.W10.V000L1','CUBE_MOCK':'1500802','WATCH_MOCK':'250008'}
+        self.check_entry('stopped',**opts)
+        self.check_entry('idle',MOCK_FAIL='idle',**opts)
+        self.check_entry('skipped',CHANGE='secure:is_game_mode',VALUE='1',RACE='1',**opts)
+        for change in ({'SDK_MOCK':'36'},{'OVERSEAS_MOCK':'yes'},{'WATCH_MOCK':''},
+                       {'ROM_MOCK':opts['ROM_MOCK']+'x'},{'IC_MOCK':'other'},{'MOCK_FAIL':'new_pid'}):
+            self.check_entry('unknown',**{**opts,**change})
+
     def test_version_warning_does_not_bypass_activity_or_platform_checks(self):
         for versions in ({'CUBE_MOCK':'1500802'}, {'WATCH_MOCK':'260000'}, {'CUBE_MOCK':'1700000','WATCH_MOCK':'270000'}):
             self.check_entry('stopped',**versions)
@@ -198,7 +223,7 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
 
     def test_component_warnings_are_logged_only_on_entry_not_in_status_protocol(self):
         src=script('bin/vivo-memc.sh').replace('MODDIR=${0%/*}; MODDIR=${MODDIR%/bin}', 'MODDIR=.')
-        mock=self.prelude+ENTRY_MOCK+'\nsh(){ echo gw_observer=yes; }\npidof(){ return 1; }\ncat(){ return 1; }\n'
+        mock=self.prelude+ENTRY_MOCK+'\nsh(){ echo gw_observer=yes; }\npidof(){ return 1; }\ncat(){ [ "$1" = /sys/lcm/extic_enable ] && echo 01; }\n'
         versions={'CUBE_MOCK':'1500802','WATCH_MOCK':'250009','MOCK_FAIL':'idle'}
         log=self.root/'install.log'
         for op in ('entry-status','status','status'):
@@ -208,6 +233,8 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
             self.assertEqual('entry_stop=idle' in result,op=='entry-status')
         self.assertEqual(len(log.read_text('utf8').splitlines()),1)
         self.assertIn('webui GC=1500802 GW=250009 WARN:',log.read_text('utf8'))
+        self.assertIn('GameWatch=250009',log.read_text('utf8'))
+        self.assertNotIn('游戏魔盒=1500802',log.read_text('utf8'))
         self.assertIn('可能出现兼容性问题',log.read_text('utf8'))
         self.assertFalse((self.root/'actions').exists())
 
@@ -248,7 +275,7 @@ MODPATH=.; KSU_HAS_HOT_INSTALL=true
         mock=self.prelude+ENTRY_MOCK+r'''
 sh(){ echo gw_observer=yes; }
 pidof(){ return 1; }
-cat(){ return 1; }
+cat(){ [ "$1" = /sys/lcm/extic_enable ] && echo 01; }
 '''
         for _ in range(2):
             result=shell(mock+'\nset -- status\n'+src,self.root)
@@ -269,9 +296,12 @@ cat(){ return 1; }
         self.assertEqual((self.root/'actions').read_text().splitlines(),['force-stop --user 0 com.vivo.gamecube'])
 
     def test_restart_gc_only_force_stops(self):
-        run=self.prelude+'\nam(){ echo "$*" >> actions; return "$RC"; }\nset -- restart-gc\n'+script('bin/vivo-memc.sh').replace('MODDIR=${0%/*}; MODDIR=${MODDIR%/bin}', 'MODDIR=.')
+        run=self.prelude+ENTRY_MOCK+'''\ncat(){ [ "$1" = /sys/lcm/extic_enable ] && echo 01; }
+am(){ if [ "$1" = get-current-user ]; then echo 0; else echo "$*" >> actions; return "$RC"; fi; }
+set -- restart-gc
+'''+script('bin/vivo-memc.sh').replace('MODDIR=${0%/*}; MODDIR=${MODDIR%/bin}', 'MODDIR=.')
         shell(run,self.root,MODEL='PD2337',RC='0')
-        self.assertEqual((self.root/'actions').read_text().splitlines(),['force-stop com.vivo.gamecube'])
+        self.assertEqual((self.root/'actions').read_text().splitlines(),['force-stop --user 0 com.vivo.gamecube'])
         self.assertIn('停止游戏助手失败',shell(run,self.root,False,MODEL='PD2337',RC='1'))
 
     def test_no_cross_profile_side_effect(self):

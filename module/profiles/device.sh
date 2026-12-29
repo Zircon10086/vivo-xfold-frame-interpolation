@@ -62,11 +62,17 @@ compat_status() {
         return 0
     fi
     COMPAT_NOTE=
-    compat_check ROM "$ROM" PD2337B_A_17.3.9.2.W10.V000L1
+    case "$ROM" in
+        PD2337B_A_17.3.9.2.W10.V000L1|PD2337B_A_17.3.10.0.W10.V000L1) : ;;
+        *) compat_check ROM "$ROM" 'PD2337B_A_17.3.9.2.W10.V000L1 / PD2337B_A_17.3.10.0.W10.V000L1' ;;
+    esac
     compat_check SDK "$SDK" 37
     # 自动停止依赖已核对的系统状态键。应用升级不改变平台判定。
-    [ -n "$COMPAT_NOTE" ] || ENTRY_PLATFORM=1
-    compat_check 游戏魔盒 "$GC_VER" 1500702
+    if [ -z "$COMPAT_NOTE" ] && [ "$(getprop ro.vivo.product.overseas)" = no ]; then ENTRY_PLATFORM=1; fi
+    case "$GC_VER" in
+        1500702|1500802) : ;;
+        *) compat_check 游戏魔盒 "$GC_VER" '1500702 / 1500802' ;;
+    esac
     compat_check GameWatch "$GW_VER" 250008
     if [ -n "$COMPAT_NOTE" ]; then
         COMPAT_NOTE="版本组合未经验证：${COMPAT_NOTE}可能出现兼容性问题。游戏魔盒和 GameWatch 版本号仅供诊断。"
